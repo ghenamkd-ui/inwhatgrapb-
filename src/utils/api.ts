@@ -41,12 +41,57 @@ export function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-export async function uploadMediaFile(file: File): Promise<{ url: string; mediaType: 'image' | 'video' | 'audio' }> {
-  const dataUrl = await fileToDataUrl(file);
+async function compressImageIfNeeded(file: File): Promise<string> {
+  const rawDataUrl = await fileToDataUrl(file);
+  if (file.type === 'image/gif' || file.size <= 1.6 * 1024 * 1024) {
+    return rawDataUrl;
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 1600;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawDataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.86));
+      } catch {
+        resolve(rawDataUrl);
+      }
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
+export async function uploadDataUrl(
+  dataUrl: string
+): Promise<{ url: string; mediaType: 'image' | 'video' | 'audio' }> {
   return apiRequest('/api/upload', {
     method: 'POST',
     body: JSON.stringify({ dataUrl }),
   });
+}
+
+export async function uploadMediaFile(
+  file: File
+): Promise<{ url: string; mediaType: 'image' | 'video' | 'audio' }> {
+  const dataUrl = file.type.startsWith('image/')
+    ? await compressImageIfNeeded(file)
+    : await fileToDataUrl(file);
+  return uploadDataUrl(dataUrl);
 }
 
 export async function uploadAudioBlob(blob: Blob): Promise<{ url: string; mediaType: 'audio' }> {

@@ -1,38 +1,72 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bell,
+  BellRing,
+  Bot,
   Film,
+  Gamepad2,
   Home,
   LogOut,
+  Menu,
   MessageCircle,
   Moon,
+  Newspaper,
+  Palette,
   PlusSquare,
   Shield,
   Sun,
+  Trophy,
   User as UserIcon,
+  X,
 } from 'lucide-react';
 import { AdminPanelView } from './components/AdminPanelView';
 import { AuthScreen } from './components/AuthScreen';
 import { Avatar } from './components/Avatar';
 import { CallOverlay } from './components/CallOverlay';
+import { ChallengesView } from './components/ChallengesView';
 import { ChatsWorkspace } from './components/ChatsWorkspace';
 import { type CreateKind, CreateModal } from './components/CreateModal';
+import { DesignStudioView } from './components/DesignStudioView';
 import { FeedView } from './components/FeedView';
+import { GamesView } from './components/GamesView';
+import type { ChessVoiceSignalPayload } from './hooks/useChessVoice';
+import { GrapAiView } from './components/GrapAiView';
+import { OmanNewsView } from './components/OmanNewsView';
 import { ProfileView } from './components/ProfileView';
 import { ReelsView } from './components/ReelsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { ReportBlockModal, type ReportTarget } from './components/ReportBlockModal';
 import { ShareToChatModal } from './components/ShareToChatModal';
 import { StoryViewerModal } from './components/StoryViewerModal';
 import type {
+  BoardRoomSnapshot,
   CallRecord,
+  ChallengeItem,
   ChatMessage,
+  ChessChallengeItem,
+  ChessTournament,
   Conversation,
+  FriendStreak,
+  GameScoreEntry,
+  ModerationReport,
+  OmanNewsBulletin,
   PostItem,
   StoryItem,
   User,
 } from './types';
 import { apiRequest, getAuthToken, setAuthToken } from './utils/api';
 
-type AppTab = 'feed' | 'reels' | 'chats' | 'profile' | 'admin';
+type AppTab =
+  | 'feed'
+  | 'reels'
+  | 'chats'
+  | 'studio'
+  | 'oman-news'
+  | 'games'
+  | 'challenges'
+  | 'grap-ai'
+  | 'profile'
+  | 'admin';
 
 export default function App() {
   const [darkMode, setDarkMode] = useState(false);
@@ -45,10 +79,20 @@ export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [calls, setCalls] = useState<CallRecord[]>([]);
+  const [streaks, setStreaks] = useState<FriendStreak[]>([]);
+  const [challenges, setChallenges] = useState<ChallengeItem[]>([]);
+  const [gameScores, setGameScores] = useState<GameScoreEntry[]>([]);
+  const [chessTournaments, setChessTournaments] = useState<ChessTournament[]>([]);
+  const [chessChallenges, setChessChallenges] = useState<ChessChallengeItem[]>([]);
+  const [reports, setReports] = useState<ModerationReport[]>([]);
+  const [omanNewsBulletins, setOmanNewsBulletins] = useState<OmanNewsBulletin[]>([]);
+  const [boardRoomsList, setBoardRoomsList] = useState<BoardRoomSnapshot[]>([]);
+  const [activeBoardRoom, setActiveBoardRoom] = useState<BoardRoomSnapshot | null>(null);
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
   const [typingMap, setTypingMap] = useState<Record<string, string[]>>({});
 
   const [activeTab, setActiveTab] = useState<AppTab>('feed');
+  const [showMobileMore, setShowMobileMore] = useState(false);
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
 
@@ -56,18 +100,133 @@ export default function App() {
   const [createKind, setCreateKind] = useState<CreateKind | null>(null);
   const [storyAuthorId, setStoryAuthorId] = useState<string | null>(null);
   const [sharePost, setSharePost] = useState<PostItem | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
 
   // Calling state
   const [activeCall, setActiveCall] = useState<CallRecord | null>(null);
   const [incomingCall, setIncomingCall] = useState<CallRecord | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
   const wsRef = useRef<WebSocket | null>(null);
+  const boardVoiceSignalHandlerRef = useRef<((payload: ChessVoiceSignalPayload) => void) | null>(null);
+  const usersRef = useRef<User[]>([]);
+  const conversationsRef = useRef<Conversation[]>([]);
+  const activeTabRef = useRef<AppTab>('feed');
+  const activeConvRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    usersRef.current = users;
+  }, [users]);
+
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    activeConvRef.current = activeConversationId;
+  }, [activeConversationId]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3500);
   }, []);
+
+  const requestNotifications = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      showToast('متصفحك الحالي لا يدعم إشعارات النظام.');
+      return;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      setNotifPermission(result);
+      if (result === 'granted') {
+        showToast('تم تفعيل إشعارات الرسائل والمكالمات بنجاح.');
+      } else if (result === 'denied') {
+        const inIframe = window.self !== window.top;
+        showToast(
+          inIframe
+            ? 'المتصفح يمنع الإشعارات داخل المعاينة؛ افتح رابط التطبيق مباشرة أو ثبّته لتفعيلها.'
+            : 'الإشعارات محظورة من المتصفح؛ فعّل «السماح» من أيقونة القفل بجانب الرابط ثم أعد المحاولة.'
+        );
+      }
+    } catch {
+      showToast('تعذر طلب إذن الإشعارات.');
+    }
+  }, [showToast]);
+
+  const playSoftPing = useCallback(() => {
+    try {
+      const ctx = new AudioContext();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(392, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.014, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0004, now + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.24);
+      setTimeout(() => ctx.close().catch(() => {}), 350);
+    } catch {
+      // Ignore if AudioContext not allowed before user gesture
+    }
+  }, []);
+
+  const showDeviceNotification = useCallback(
+    (opts: {
+      title: string;
+      body: string;
+      tag: string;
+      convId?: string;
+      requireInteraction?: boolean;
+    }) => {
+      if (typeof window === 'undefined' || !('Notification' in window)) return;
+      if (Notification.permission !== 'granted') return;
+
+      const options: NotificationOptions = {
+        body: opts.body,
+        icon: '/pwa-512x512.png',
+        badge: '/pwa-192x192.png',
+        tag: opts.tag,
+        requireInteraction: Boolean(opts.requireInteraction),
+      };
+
+      const openTarget = () => {
+        try {
+          window.focus();
+        } catch {
+          // ignore
+        }
+        if (opts.convId) {
+          setActiveConversationId(opts.convId);
+          setActiveTab('chats');
+        }
+      };
+
+      try {
+        const n = new Notification(opts.title, options);
+        n.onclick = () => {
+          n.close();
+          openTarget();
+        };
+      } catch {
+        navigator.serviceWorker?.getRegistration().then((reg) => {
+          reg?.showNotification(opts.title, options).catch(() => {});
+        });
+      }
+    },
+    []
+  );
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -95,6 +254,13 @@ export default function App() {
       conversations: Conversation[];
       messages: ChatMessage[];
       calls: CallRecord[];
+      streaks?: FriendStreak[];
+      challenges?: ChallengeItem[];
+      gameScores?: GameScoreEntry[];
+      chessTournaments?: ChessTournament[];
+      chessChallenges?: ChessChallengeItem[];
+      reports?: ModerationReport[];
+      omanNewsBulletins?: OmanNewsBulletin[];
       onlineUserIds: string[];
     }>('/api/bootstrap');
     setMe(data.me);
@@ -104,6 +270,15 @@ export default function App() {
     setConversations(data.conversations);
     setMessages(data.messages);
     setCalls(data.calls);
+    setStreaks(Array.isArray(data.streaks) ? data.streaks : []);
+    setChallenges(Array.isArray(data.challenges) ? data.challenges : []);
+    setGameScores(Array.isArray(data.gameScores) ? data.gameScores : []);
+    setChessTournaments(Array.isArray(data.chessTournaments) ? data.chessTournaments : []);
+    setChessChallenges(Array.isArray(data.chessChallenges) ? data.chessChallenges : []);
+    setReports(Array.isArray(data.reports) ? data.reports : []);
+    setOmanNewsBulletins(
+      Array.isArray(data.omanNewsBulletins) ? data.omanNewsBulletins : []
+    );
     setOnlineUserIds(data.onlineUserIds);
   }, []);
 
@@ -177,6 +352,7 @@ export default function App() {
             setUsers((prev) => prev.filter((u) => u.id !== data.userId));
             setPosts((prev) => prev.filter((p) => p.authorId !== data.userId));
             setStories((prev) => prev.filter((s) => s.authorId !== data.userId));
+            setGameScores((prev) => prev.filter((g) => g.userId !== data.userId));
             if (Array.isArray(data.removedConvs)) {
               setConversations((prev) =>
                 prev.filter((c) => !data.removedConvs.includes(c.id))
@@ -238,11 +414,51 @@ export default function App() {
             setActiveConversationId((curr) => (curr === data.conversationId ? null : curr));
             break;
 
-          case 'message:created':
+          case 'message:created': {
+            const incomingMsg = data.message as ChatMessage;
             setMessages((prev) =>
-              prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]
+              prev.some((m) => m.id === incomingMsg.id) ? prev : [...prev, incomingMsg]
             );
+            if (incomingMsg.senderId !== me.id && incomingMsg.kind !== 'call_event') {
+              const sender = usersRef.current.find((u) => u.id === incomingMsg.senderId);
+              const conv = conversationsRef.current.find((c) => c.id === incomingMsg.conversationId);
+              const senderLabel = sender?.fullName || 'رسالة جديدة';
+              const title =
+                conv?.type === 'group' ? `${conv.name} · ${senderLabel}` : senderLabel;
+              const preview =
+                incomingMsg.kind === 'audio'
+                  ? 'رسالة صوتية'
+                  : incomingMsg.kind === 'image'
+                    ? 'أرسل صورة'
+                    : incomingMsg.kind === 'video'
+                      ? 'أرسل مقطع فيديو'
+                      : incomingMsg.kind === 'shared_post'
+                        ? 'شارك منشوراً'
+                        : incomingMsg.text || 'رسالة جديدة';
+
+              const isBackgrounded =
+                document.visibilityState !== 'visible' || !document.hasFocus();
+              const viewingThisChat =
+                !isBackgrounded &&
+                activeTabRef.current === 'chats' &&
+                activeConvRef.current === incomingMsg.conversationId;
+
+              if (!viewingThisChat) {
+                playSoftPing();
+                if (isBackgrounded) {
+                  showDeviceNotification({
+                    title,
+                    body: preview,
+                    tag: `msg-${incomingMsg.conversationId}`,
+                    convId: incomingMsg.conversationId,
+                  });
+                } else {
+                  showToast(`${title}: ${preview.slice(0, 45)}`);
+                }
+              }
+            }
             break;
+          }
 
           case 'message:deleted':
             setMessages((prev) => prev.filter((m) => m.id !== data.messageId));
@@ -268,18 +484,239 @@ export default function App() {
             });
             break;
 
+          case 'streak:updated': {
+            const updatedStreak = data.streak as FriendStreak | undefined;
+            if (updatedStreak?.id) {
+              setStreaks((prev) => {
+                const exists = prev.some((s) => s.id === updatedStreak.id);
+                return exists
+                  ? prev.map((s) => (s.id === updatedStreak.id ? updatedStreak : s))
+                  : [...prev, updatedStreak];
+              });
+            }
+            break;
+          }
+
+          case 'challenge:created': {
+            const created = data.challenge as ChallengeItem | undefined;
+            if (created?.id) {
+              setChallenges((prev) =>
+                prev.some((c) => c.id === created.id) ? prev : [created, ...prev]
+              );
+              if (created.creatorId !== me.id) {
+                showToast(`تحدٍ جديد: ${created.title}`);
+              }
+            }
+            break;
+          }
+
+          case 'challenge:updated': {
+            const updated = data.challenge as ChallengeItem | undefined;
+            if (updated?.id) {
+              setChallenges((prev) => {
+                const exists = prev.some((c) => c.id === updated.id);
+                return exists
+                  ? prev.map((c) => (c.id === updated.id ? updated : c))
+                  : [updated, ...prev];
+              });
+            }
+            break;
+          }
+
+          case 'challenge:deleted': {
+            if (typeof data.challengeId === 'string') {
+              setChallenges((prev) => prev.filter((c) => c.id !== data.challengeId));
+            }
+            break;
+          }
+
+          case 'chess_tournament:created': {
+            const created = data.tournament as ChessTournament | undefined;
+            if (created?.id) {
+              setChessTournaments((prev) =>
+                prev.some((t) => t.id === created.id) ? prev : [created, ...prev]
+              );
+            }
+            break;
+          }
+
+          case 'chess_tournament:updated': {
+            const updated = data.tournament as ChessTournament | undefined;
+            if (updated?.id) {
+              setChessTournaments((prev) =>
+                prev.some((t) => t.id === updated.id)
+                  ? prev.map((t) => (t.id === updated.id ? updated : t))
+                  : [updated, ...prev]
+              );
+            }
+            break;
+          }
+
+          case 'chess_tournament:deleted': {
+            if (typeof data.tournamentId === 'string') {
+              setChessTournaments((prev) =>
+                prev.filter((t) => t.id !== data.tournamentId)
+              );
+            }
+            break;
+          }
+
+          case 'chess_challenge:created': {
+            const created = data.challenge as ChessChallengeItem | undefined;
+            if (created?.id) {
+              setChessChallenges((prev) =>
+                prev.some((c) => c.id === created.id) ? prev : [created, ...prev]
+              );
+            }
+            break;
+          }
+
+          case 'chess_challenge:updated': {
+            const updated = data.challenge as ChessChallengeItem | undefined;
+            if (updated?.id) {
+              setChessChallenges((prev) =>
+                prev.some((c) => c.id === updated.id)
+                  ? prev.map((c) => (c.id === updated.id ? updated : c))
+                  : [updated, ...prev]
+              );
+            }
+            break;
+          }
+
+          case 'chess_challenge:deleted': {
+            if (typeof data.challengeId === 'string') {
+              setChessChallenges((prev) =>
+                prev.filter((c) => c.id !== data.challengeId)
+              );
+            }
+            break;
+          }
+
+          case 'report:created': {
+            const rep = data.report as ModerationReport | undefined;
+            if (rep?.id) {
+              setReports((prev) =>
+                prev.some((r) => r.id === rep.id) ? prev : [rep, ...prev]
+              );
+              showToast(
+                rep.kind === 'block'
+                  ? `طلب حظر جديد: ${rep.reason.slice(0, 36)}`
+                  : `بلاغ جديد: ${rep.reason.slice(0, 36)}`
+              );
+            }
+            break;
+          }
+
+          case 'report:updated': {
+            const rep = data.report as ModerationReport | undefined;
+            if (rep?.id) {
+              setReports((prev) =>
+                prev.some((r) => r.id === rep.id)
+                  ? prev.map((r) => (r.id === rep.id ? rep : r))
+                  : [rep, ...prev]
+              );
+            }
+            break;
+          }
+
+          case 'game:leaderboard_updated': {
+            if (Array.isArray(data.gameScores)) {
+              setGameScores(data.gameScores as GameScoreEntry[]);
+            }
+            break;
+          }
+
+          case 'board:rooms_list': {
+            if (Array.isArray(data.rooms)) {
+              setBoardRoomsList(data.rooms as BoardRoomSnapshot[]);
+            }
+            break;
+          }
+
+          case 'board:room_state': {
+            const boardSnap = data.room as BoardRoomSnapshot | undefined;
+            if (boardSnap?.id) {
+              setActiveBoardRoom((curr) =>
+                curr && curr.id !== boardSnap.id ? curr : boardSnap
+              );
+            }
+            break;
+          }
+
+          case 'board:voice_signal': {
+            if (
+              typeof data.roomId === 'string' &&
+              typeof data.fromUserId === 'string' &&
+              data.signal &&
+              typeof data.signal === 'object'
+            ) {
+              boardVoiceSignalHandlerRef.current?.({
+                roomId: data.roomId,
+                fromUserId: data.fromUserId,
+                signal: data.signal as ChessVoiceSignalPayload['signal'],
+              });
+            }
+            break;
+          }
+
+          case 'oman-news:bulletin_created': {
+            const created = data.bulletin as OmanNewsBulletin | undefined;
+            if (created?.id) {
+              setOmanNewsBulletins((prev) =>
+                prev.some((b) => b.id === created.id) ? prev : [created, ...prev]
+              );
+              if (created.authorId !== me.id) {
+                showToast(`خبر عُماني مثبت: ${created.title}`);
+              }
+            }
+            break;
+          }
+
+          case 'oman-news:bulletin_deleted': {
+            if (typeof data.bulletinId === 'string') {
+              setOmanNewsBulletins((prev) =>
+                prev.filter((b) => b.id !== data.bulletinId)
+              );
+            }
+            break;
+          }
+
           // Call Events
           case 'call:created':
             setActiveCall(data.call);
             setCalls((prev) => [data.call, ...prev]);
             break;
 
-          case 'call:incoming':
-            setIncomingCall(data.call);
+          case 'call:incoming': {
+            const incoming = data.call as CallRecord;
+            setIncomingCall(incoming);
             setCalls((prev) =>
-              prev.some((c) => c.id === data.call.id) ? prev : [data.call, ...prev]
+              prev.some((c) => c.id === incoming.id) ? prev : [incoming, ...prev]
             );
+            try {
+              navigator.vibrate?.([220, 120, 220, 120, 220]);
+            } catch {
+              // ignore vibrate unsupported
+            }
+            if (document.visibilityState !== 'visible' || !document.hasFocus()) {
+              const caller = usersRef.current.find((u) => u.id === incoming.callerId);
+              const conv = conversationsRef.current.find((c) => c.id === incoming.conversationId);
+              const callerTitle =
+                conv?.type === 'group'
+                  ? conv.name
+                  : caller?.fullName || 'مكالمة واردة';
+              showDeviceNotification({
+                title:
+                  incoming.callType === 'video'
+                    ? `مكالمة فيديو واردة من ${callerTitle}`
+                    : `مكالمة صوتية واردة من ${callerTitle}`,
+                body: 'اضغط هنا للرد أو الرفض في inwhatgrap',
+                tag: `call-${incoming.id}`,
+                requireInteraction: true,
+              });
+            }
             break;
+          }
 
           case 'call:accepted':
             setActiveCall((curr) =>
@@ -315,7 +752,7 @@ export default function App() {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       wsRef.current?.close();
     };
-  }, [token, me?.id, handleLogout, showToast]);
+  }, [token, me?.id, handleLogout, showToast, playSoftPing, showDeviceNotification]);
 
   // Actions
   const handleToggleFollow = async (targetUserId: string) => {
@@ -412,21 +849,45 @@ export default function App() {
   };
 
   const handleDeletePost = async (postId: string) => {
-    await apiRequest(`/api/posts/${postId}`, { method: 'DELETE' });
-    setPosts((prev) => prev.filter((p) => p.id !== postId));
-    showToast('تم حذف المحتوى');
+    try {
+      await apiRequest(`/api/posts/${postId}`, { method: 'DELETE' });
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+      showToast('تم حذف المحتوى');
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('المنشور غير موجود')) {
+        setPosts((prev) => prev.filter((p) => p.id !== postId));
+      } else {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف المحتوى.');
+      }
+    }
   };
 
   const handleDeleteStory = async (storyId: string) => {
-    await apiRequest(`/api/stories/${storyId}`, { method: 'DELETE' });
-    setStories((prev) => prev.filter((s) => s.id !== storyId));
-    showToast('تم حذف القصة');
+    try {
+      await apiRequest(`/api/stories/${storyId}`, { method: 'DELETE' });
+      setStories((prev) => prev.filter((s) => s.id !== storyId));
+      showToast('تم حذف القصة');
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('غير موجود')) {
+        setStories((prev) => prev.filter((s) => s.id !== storyId));
+      } else {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف القصة.');
+      }
+    }
   };
 
   const handleDeleteConversation = async (convId: string) => {
-    await apiRequest(`/api/admin/conversations/${convId}`, { method: 'DELETE' });
-    setConversations((prev) => prev.filter((c) => c.id !== convId));
-    showToast('تم حذف المحادثة/القروب');
+    try {
+      await apiRequest(`/api/admin/conversations/${convId}`, { method: 'DELETE' });
+      setConversations((prev) => prev.filter((c) => c.id !== convId));
+      showToast('تم حذف المحادثة/القروب');
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('غير موجود')) {
+        setConversations((prev) => prev.filter((c) => c.id !== convId));
+      } else {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف المحادثة.');
+      }
+    }
   };
 
   if (!token || !me) {
@@ -468,7 +929,7 @@ export default function App() {
           </button>
 
           {/* Zone 2: Desktop Navigation Links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+          <nav className="hidden md:flex items-center gap-3.5 lg:gap-4 text-sm font-medium overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setActiveTab('feed')}
@@ -500,12 +961,72 @@ export default function App() {
                   : 'border-transparent text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <span>الدردشة والمكالمات</span>
+              <span>الدردشة</span>
               {unreadTotal > 0 && (
                 <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                   {unreadTotal}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('studio')}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors flex items-center gap-1 ${
+                activeTab === 'studio'
+                  ? 'border-indigo-500 text-slate-900 dark:text-white font-semibold'
+                  : 'border-transparent text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Palette className="w-4 h-4 text-indigo-500" />
+              <span>التصاميم</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('challenges')}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors flex items-center gap-1 ${
+                activeTab === 'challenges'
+                  ? 'border-amber-500 text-slate-900 dark:text-white font-semibold'
+                  : 'border-transparent text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Trophy className="w-4 h-4 text-amber-500" />
+              <span>التحديات</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('games')}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors flex items-center gap-1 ${
+                activeTab === 'games'
+                  ? 'border-emerald-600 text-slate-900 dark:text-white font-semibold'
+                  : 'border-transparent text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Gamepad2 className="w-4 h-4 text-emerald-600" />
+              <span>الألعاب</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('oman-news')}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors flex items-center gap-1 ${
+                activeTab === 'oman-news'
+                  ? 'border-rose-600 text-slate-900 dark:text-white font-semibold'
+                  : 'border-transparent text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Newspaper className="w-4 h-4 text-rose-600" />
+              <span>أخبار عُمان</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('grap-ai')}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors flex items-center gap-1 ${
+                activeTab === 'grap-ai'
+                  ? 'border-emerald-600 text-slate-900 dark:text-white font-semibold'
+                  : 'border-transparent text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Bot className="w-4 h-4 text-emerald-600" />
+              <span>Grap AI</span>
             </button>
             <button
               type="button"
@@ -540,6 +1061,32 @@ export default function App() {
           {/* Zone 3: Primary Action + Compact Account Controls */}
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton />
+            {notifPermission !== 'unsupported' && (
+              <button
+                type="button"
+                onClick={requestNotifications}
+                className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${
+                  notifPermission === 'granted'
+                    ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800'
+                }`}
+                title={
+                  notifPermission === 'granted'
+                    ? 'إشعارات الرسائل والمكالمات مفعّلة'
+                    : 'تفعيل إشعارات الرسائل والمكالمات'
+                }
+                aria-label="تفعيل الإشعارات"
+              >
+                {notifPermission === 'granted' ? (
+                  <BellRing className="w-4 h-4" />
+                ) : (
+                  <>
+                    <Bell className="w-4 h-4" />
+                    <span className="hidden sm:inline">الإشعارات</span>
+                  </>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setCreateKind('post')}
@@ -603,6 +1150,8 @@ export default function App() {
               setMe((curr) => (curr ? { ...curr, savedPosts } : curr))
             }
             onToggleFollow={handleToggleFollow}
+            onReportUser={setReportTarget}
+            onNotify={showToast}
           />
         )}
 
@@ -624,6 +1173,7 @@ export default function App() {
             onPostDeleted={(postId) =>
               setPosts((prev) => prev.filter((p) => p.id !== postId))
             }
+            onNotify={showToast}
           />
         )}
 
@@ -635,6 +1185,7 @@ export default function App() {
             conversations={conversations}
             messages={messages}
             calls={calls}
+            streaks={streaks}
             activeConversationId={activeConversationId}
             onlineUserIds={onlineUserIds}
             typingMap={typingMap}
@@ -665,6 +1216,183 @@ export default function App() {
             onMessageDeleted={(msgId) =>
               setMessages((prev) => prev.filter((m) => m.id !== msgId))
             }
+            onStreakUpdated={(updatedStreak) => {
+              setStreaks((prev) => {
+                const exists = prev.some((s) => s.id === updatedStreak.id);
+                return exists
+                  ? prev.map((s) => (s.id === updatedStreak.id ? updatedStreak : s))
+                  : [...prev, updatedStreak];
+              });
+              showToast(`تم تسجيل سناب اليوم · ستريك: ${updatedStreak.count}`);
+            }}
+            onMeSnapUpdated={(snapCount) => {
+              setMe((curr) => (curr ? { ...curr, snapCount } : curr));
+              setUsers((prev) =>
+                prev.map((u) => (u.id === me.id ? { ...u, snapCount } : u))
+              );
+            }}
+            onReportUser={setReportTarget}
+          />
+        )}
+
+        {activeTab === 'studio' && (
+          <DesignStudioView
+            onPublishedPost={(post, snapCount) => {
+              setPosts((prev) => (prev.some((p) => p.id === post.id) ? prev : [post, ...prev]));
+              if (typeof snapCount === 'number') {
+                setMe((curr) => (curr ? { ...curr, snapCount } : curr));
+                setUsers((prev) =>
+                  prev.map((u) => (u.id === me.id ? { ...u, snapCount } : u))
+                );
+              }
+              setActiveTab(post.kind === 'reel' ? 'reels' : 'feed');
+              showToast(post.kind === 'reel' ? 'تم نشر تصميمك في الريلز' : 'تم نشر تصميمك في الرئيسية');
+            }}
+            onPublishedStory={(story, snapCount) => {
+              setStories((prev) =>
+                prev.some((s) => s.id === story.id) ? prev : [story, ...prev]
+              );
+              if (typeof snapCount === 'number') {
+                setMe((curr) => (curr ? { ...curr, snapCount } : curr));
+                setUsers((prev) =>
+                  prev.map((u) => (u.id === me.id ? { ...u, snapCount } : u))
+                );
+              }
+              setActiveTab('feed');
+              showToast('تم نشر تصميمك كقصة لمدة 24 ساعة');
+            }}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeTab === 'challenges' && (
+          <ChallengesView
+            me={me}
+            users={users}
+            challenges={challenges}
+            onChallengeCreated={(ch) =>
+              setChallenges((prev) => (prev.some((c) => c.id === ch.id) ? prev : [ch, ...prev]))
+            }
+            onChallengeUpdated={(ch) =>
+              setChallenges((prev) =>
+                prev.some((c) => c.id === ch.id)
+                  ? prev.map((c) => (c.id === ch.id ? ch : c))
+                  : [ch, ...prev]
+              )
+            }
+            onChallengeDeleted={(cid) =>
+              setChallenges((prev) => prev.filter((c) => c.id !== cid))
+            }
+            onOpenProfile={(uid) => {
+              setProfileUserId(uid);
+              setActiveTab('profile');
+            }}
+            onMeSnapUpdated={(snapCount) => {
+              setMe((curr) => (curr ? { ...curr, snapCount } : curr));
+              setUsers((prev) =>
+                prev.map((u) => (u.id === me.id ? { ...u, snapCount } : u))
+              );
+            }}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeTab === 'games' && (
+          <GamesView
+            me={me}
+            users={users}
+            gameScores={gameScores}
+            chessTournaments={chessTournaments}
+            chessChallenges={chessChallenges}
+            boardRoomsList={boardRoomsList}
+            activeBoardRoom={activeBoardRoom}
+            onSetActiveBoardRoom={setActiveBoardRoom}
+            onSetBoardRoomsList={setBoardRoomsList}
+            onSendBoardWs={(payload) => {
+              if (wsRef.current?.readyState === WebSocket.OPEN) {
+                wsRef.current.send(JSON.stringify(payload));
+              }
+            }}
+            onRegisterVoiceSignalHandler={(fn) => {
+              boardVoiceSignalHandlerRef.current = fn;
+            }}
+            onGameScoresUpdated={setGameScores}
+            onMeSnapUpdated={(snapCount) => {
+              setMe((curr) => (curr ? { ...curr, snapCount } : curr));
+              setUsers((prev) =>
+                prev.map((u) => (u.id === me.id ? { ...u, snapCount } : u))
+              );
+            }}
+            onTournamentCreated={(t) =>
+              setChessTournaments((prev) =>
+                prev.some((x) => x.id === t.id) ? prev : [t, ...prev]
+              )
+            }
+            onTournamentUpdated={(t) =>
+              setChessTournaments((prev) =>
+                prev.some((x) => x.id === t.id)
+                  ? prev.map((x) => (x.id === t.id ? t : x))
+                  : [t, ...prev]
+              )
+            }
+            onTournamentDeleted={(id) =>
+              setChessTournaments((prev) => prev.filter((x) => x.id !== id))
+            }
+            onChallengeCreated={(c) =>
+              setChessChallenges((prev) =>
+                prev.some((x) => x.id === c.id) ? prev : [c, ...prev]
+              )
+            }
+            onChallengeUpdated={(c) =>
+              setChessChallenges((prev) =>
+                prev.some((x) => x.id === c.id)
+                  ? prev.map((x) => (x.id === c.id ? c : x))
+                  : [c, ...prev]
+              )
+            }
+            onChallengeDeleted={(id) =>
+              setChessChallenges((prev) => prev.filter((x) => x.id !== id))
+            }
+            onSharedVictoryPost={(post) => {
+              setPosts((prev) => (prev.some((p) => p.id === post.id) ? prev : [post, ...prev]));
+              setActiveTab('feed');
+              showToast('تمت مشاركة انتصارك في الرئيسية');
+            }}
+            onOpenProfile={(uid) => {
+              setProfileUserId(uid);
+              setActiveTab('profile');
+            }}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeTab === 'oman-news' && (
+          <OmanNewsView
+            me={me}
+            bulletins={omanNewsBulletins}
+            onBulletinCreated={(b) =>
+              setOmanNewsBulletins((prev) =>
+                prev.some((x) => x.id === b.id) ? prev : [b, ...prev]
+              )
+            }
+            onBulletinDeleted={(id) =>
+              setOmanNewsBulletins((prev) => prev.filter((x) => x.id !== id))
+            }
+            onSharedNewsPost={(post) => {
+              setPosts((prev) => (prev.some((p) => p.id === post.id) ? prev : [post, ...prev]));
+              setActiveTab('feed');
+              showToast('تمت مشاركة الخبر في الرئيسية');
+            }}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeTab === 'grap-ai' && (
+          <GrapAiView
+            onNavigateTab={(tab) => {
+              if (tab === 'profile') setProfileUserId(me.id);
+              setActiveTab(tab);
+            }}
           />
         )}
 
@@ -673,7 +1401,9 @@ export default function App() {
             me={me}
             profileUser={viewedProfileUser}
             posts={posts}
+            streaks={streaks}
             onlineUserIds={onlineUserIds}
+            gameScore={gameScores.find((g) => g.userId === viewedProfileUser.id)}
             onUpdatedMe={(updated) => {
               setMe(updated);
               setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
@@ -684,6 +1414,7 @@ export default function App() {
             onDeletePost={handleDeletePost}
             onAdminUpdateUser={handleAdminUpdateUser}
             onAdminDeleteUser={handleAdminDeleteUser}
+            onReportUser={setReportTarget}
           />
         )}
 
@@ -694,11 +1425,32 @@ export default function App() {
             posts={posts}
             stories={stories}
             conversations={conversations}
+            streaks={streaks}
+            reports={reports}
             onAdminUpdateUser={handleAdminUpdateUser}
             onAdminDeleteUser={handleAdminDeleteUser}
             onDeletePost={handleDeletePost}
             onDeleteStory={handleDeleteStory}
             onDeleteConversation={handleDeleteConversation}
+            onStreakUpdated={(updatedStreak) =>
+              setStreaks((prev) => {
+                const exists = prev.some((s) => s.id === updatedStreak.id);
+                return exists
+                  ? prev.map((s) => (s.id === updatedStreak.id ? updatedStreak : s))
+                  : [...prev, updatedStreak];
+              })
+            }
+            onUserUpdated={(updated) => {
+              setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+              setMe((curr) => (curr && curr.id === updated.id ? { ...curr, ...updated } : curr));
+            }}
+            onReportUpdated={(rep) =>
+              setReports((prev) =>
+                prev.some((r) => r.id === rep.id)
+                  ? prev.map((r) => (r.id === rep.id ? rep : r))
+                  : [rep, ...prev]
+              )
+            }
             onOpenProfile={(uid) => {
               setProfileUserId(uid);
               setActiveTab('profile');
@@ -715,12 +1467,164 @@ export default function App() {
         )}
       </main>
 
+      {/* Mobile "More" Drawer Sheet */}
+      {showMobileMore && (
+        <div
+          className="md:hidden fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end"
+          onClick={() => setShowMobileMore(false)}
+        >
+          <div
+            className="w-full bg-white dark:bg-zinc-900 border-t border-slate-200 dark:border-zinc-800 rounded-t-3xl p-4 pb-8 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-1">
+              <span className="text-sm font-bold text-slate-900 dark:text-white">
+                المزيد من أقسام التطبيق
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMobileMore(false)}
+                className="w-8 h-8 rounded-full border border-slate-200 dark:border-zinc-700 flex items-center justify-center text-slate-500"
+                aria-label="إغلاق القائمة"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('grap-ai');
+                  setShowMobileMore(false);
+                }}
+                className={`p-3 rounded-2xl border text-right flex items-center gap-2.5 transition ${
+                  activeTab === 'grap-ai'
+                    ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/40'
+                }`}
+              >
+                <Bot className="w-5 h-5 text-emerald-600 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold">Grap AI</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">مساعد ومقارنة</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('challenges');
+                  setShowMobileMore(false);
+                }}
+                className={`p-3 rounded-2xl border text-right flex items-center gap-2.5 transition ${
+                  activeTab === 'challenges'
+                    ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/40'
+                }`}
+              >
+                <Trophy className="w-5 h-5 text-amber-500 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold">التحديات</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">شارك واربح</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('games');
+                  setShowMobileMore(false);
+                }}
+                className={`p-3 rounded-2xl border text-right flex items-center gap-2.5 transition ${
+                  activeTab === 'games'
+                    ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/40'
+                }`}
+              >
+                <Gamepad2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold">الألعاب</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">شطرنج · مسابقات وتحديات</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('oman-news');
+                  setShowMobileMore(false);
+                }}
+                className={`p-3 rounded-2xl border text-right flex items-center gap-2.5 transition ${
+                  activeTab === 'oman-news'
+                    ? 'border-rose-500 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
+                    : 'border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/40'
+                }`}
+              >
+                <Newspaper className="w-5 h-5 text-rose-600 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold">أخبار عُمان</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">إجازات واقتصاد</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileUserId(me.id);
+                  setActiveTab('profile');
+                  setShowMobileMore(false);
+                }}
+                className={`p-3 rounded-2xl border text-right flex items-center gap-2.5 transition ${
+                  activeTab === 'profile'
+                    ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/40'
+                }`}
+              >
+                {me.avatarUrl ? (
+                  <Avatar src={me.avatarUrl} name={me.fullName} size="xs" />
+                ) : (
+                  <UserIcon className="w-5 h-5 text-slate-600 dark:text-zinc-300 shrink-0" />
+                )}
+                <div>
+                  <p className="text-xs font-bold">حسابي</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">الملف والنسخة</p>
+                </div>
+              </button>
+
+              {me.role === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('admin');
+                    setShowMobileMore(false);
+                  }}
+                  className={`col-span-2 p-3 rounded-2xl border text-right flex items-center gap-2.5 transition ${
+                    activeTab === 'admin'
+                      ? 'border-rose-500 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
+                      : 'border-rose-200/70 dark:border-rose-900/40 bg-rose-50/40 dark:bg-rose-950/15'
+                  }`}
+                >
+                  <Shield className="w-5 h-5 text-rose-600 shrink-0" />
+                  <div>
+                    <p className="text-xs font-bold text-rose-700 dark:text-rose-300">إدارة التطبيق</p>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">لوحة المدير والتحكم الكامل</p>
+                  </div>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Mobile Bottom Tab Bar (Thumb Zone) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-t border-slate-200 dark:border-zinc-800 flex items-center justify-around px-2">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-t border-slate-200 dark:border-zinc-800 flex items-center justify-around px-1">
         <button
           type="button"
-          onClick={() => setActiveTab('feed')}
-          className={`min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 ${
+          onClick={() => {
+            setShowMobileMore(false);
+            setActiveTab('feed');
+          }}
+          className={`min-h-[44px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 ${
             activeTab === 'feed' ? 'text-emerald-600' : 'text-slate-500 dark:text-zinc-400'
           }`}
         >
@@ -730,8 +1634,11 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => setActiveTab('reels')}
-          className={`min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 ${
+          onClick={() => {
+            setShowMobileMore(false);
+            setActiveTab('reels');
+          }}
+          className={`min-h-[44px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 ${
             activeTab === 'reels' ? 'text-rose-600' : 'text-slate-500 dark:text-zinc-400'
           }`}
         >
@@ -741,15 +1648,18 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => setActiveTab('chats')}
-          className={`relative min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 ${
+          onClick={() => {
+            setShowMobileMore(false);
+            setActiveTab('chats');
+          }}
+          className={`relative min-h-[44px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 ${
             activeTab === 'chats' ? 'text-emerald-600' : 'text-slate-500 dark:text-zinc-400'
           }`}
         >
           <MessageCircle className="w-5 h-5" />
           <span className="text-[10px] font-medium">الدردشة</span>
           {unreadTotal > 0 && (
-            <span className="absolute top-1 left-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+            <span className="absolute top-1 left-0 min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
               {unreadTotal}
             </span>
           )}
@@ -758,33 +1668,32 @@ export default function App() {
         <button
           type="button"
           onClick={() => {
-            setProfileUserId(me.id);
-            setActiveTab('profile');
+            setShowMobileMore(false);
+            setActiveTab('studio');
           }}
-          className={`min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 ${
-            activeTab === 'profile' ? 'text-emerald-600' : 'text-slate-500 dark:text-zinc-400'
+          className={`min-h-[44px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 ${
+            activeTab === 'studio' ? 'text-indigo-600' : 'text-slate-500 dark:text-zinc-400'
           }`}
         >
-          {me.avatarUrl ? (
-            <Avatar src={me.avatarUrl} name={me.fullName} size="xs" />
-          ) : (
-            <UserIcon className="w-5 h-5" />
-          )}
-          <span className="text-[10px] font-medium">حسابي</span>
+          <Palette className="w-5 h-5" />
+          <span className="text-[10px] font-medium">التصاميم</span>
         </button>
 
-        {me.role === 'admin' && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('admin')}
-            className={`min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 ${
-              activeTab === 'admin' ? 'text-rose-600' : 'text-slate-500 dark:text-zinc-400'
-            }`}
-          >
-            <Shield className="w-5 h-5" />
-            <span className="text-[10px] font-medium">الإدارة</span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => setShowMobileMore((v) => !v)}
+          className={`min-h-[44px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 ${
+            showMobileMore ||
+            ['oman-news', 'games', 'challenges', 'grap-ai', 'profile', 'admin'].includes(
+              activeTab
+            )
+              ? 'text-emerald-600'
+              : 'text-slate-500 dark:text-zinc-400'
+          }`}
+        >
+          <Menu className="w-5 h-5" />
+          <span className="text-[10px] font-medium">المزيد</span>
+        </button>
       </nav>
 
       {/* Modals & Real-Time Overlays */}
@@ -792,15 +1701,27 @@ export default function App() {
         <CreateModal
           initialKind={createKind}
           onClose={() => setCreateKind(null)}
-          onCreatedPost={(post) => {
+          onCreatedPost={(post, snapCount) => {
             setPosts((prev) => (prev.some((p) => p.id === post.id) ? prev : [post, ...prev]));
+            if (typeof snapCount === 'number') {
+              setMe((curr) => (curr ? { ...curr, snapCount } : curr));
+              setUsers((prev) =>
+                prev.map((u) => (u.id === me.id ? { ...u, snapCount } : u))
+              );
+            }
             setActiveTab(post.kind === 'reel' ? 'reels' : 'feed');
             showToast(post.kind === 'reel' ? 'تم نشر الريلز بنجاح' : 'تم نشر المنشور بنجاح');
           }}
-          onCreatedStory={(story) => {
+          onCreatedStory={(story, snapCount) => {
             setStories((prev) =>
               prev.some((s) => s.id === story.id) ? prev : [story, ...prev]
             );
+            if (typeof snapCount === 'number') {
+              setMe((curr) => (curr ? { ...curr, snapCount } : curr));
+              setUsers((prev) =>
+                prev.map((u) => (u.id === me.id ? { ...u, snapCount } : u))
+              );
+            }
             showToast('تمت إضافة قصتك لمدة 24 ساعة');
           }}
         />
@@ -832,6 +1753,41 @@ export default function App() {
           showToast('تمت المشاركة في الدردشة');
         }}
       />
+
+      {reportTarget && (
+        <ReportBlockModal
+          key={`${reportTarget.user.id}_${reportTarget.contextType}_${reportTarget.contextId || ''}`}
+          target={reportTarget}
+          onClose={() => setReportTarget(null)}
+          onSubmitted={(res) => {
+            if (Array.isArray(res.blockedUsers)) {
+              setMe((curr) => (curr ? { ...curr, blockedUsers: res.blockedUsers } : curr));
+            }
+            if (res.adminConversation) {
+              const conv = res.adminConversation;
+              setConversations((prev) =>
+                prev.some((c) => c.id === conv.id)
+                  ? prev.map((c) => (c.id === conv.id ? conv : c))
+                  : [conv, ...prev]
+              );
+            }
+            if (res.adminMessage) {
+              const msg = res.adminMessage;
+              setMessages((prev) =>
+                prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]
+              );
+            }
+            setReports((prev) =>
+              prev.some((r) => r.id === res.report.id) ? prev : [res.report, ...prev]
+            );
+            showToast(
+              res.report.kind === 'block'
+                ? 'تم إرسال طلب الحظر والسبب للمدير'
+                : 'تم إرسال البلاغ والسبب للمدير'
+            );
+          }}
+        />
+      )}
 
       <CallOverlay
         me={me}

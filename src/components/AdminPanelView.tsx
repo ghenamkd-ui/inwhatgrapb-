@@ -2,10 +2,14 @@ import React, { useEffect, useState } from 'react';
 import {
   Ban,
   CheckCircle2,
+  Clock,
   Download,
   Film,
+  Flag,
+  Flame,
   Image as ImageIcon,
   MessageSquare,
+  Plus,
   Search,
   Shield,
   Sparkles,
@@ -13,7 +17,15 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import type { AdminOverview, Conversation, PostItem, StoryItem, User } from '../types';
+import type {
+  AdminOverview,
+  Conversation,
+  FriendStreak,
+  ModerationReport,
+  PostItem,
+  StoryItem,
+  User,
+} from '../types';
 import { apiRequest, formatRelativeTime } from '../utils/api';
 import { Avatar, UserBadges } from './Avatar';
 
@@ -23,11 +35,16 @@ interface AdminPanelViewProps {
   posts: PostItem[];
   stories: StoryItem[];
   conversations: Conversation[];
+  streaks: FriendStreak[];
+  reports?: ModerationReport[];
   onAdminUpdateUser: (userId: string, patch: Partial<User>) => Promise<void>;
   onAdminDeleteUser: (userId: string) => Promise<void>;
   onDeletePost: (postId: string) => Promise<void>;
   onDeleteStory: (storyId: string) => Promise<void>;
   onDeleteConversation: (convId: string) => Promise<void>;
+  onStreakUpdated: (streak: FriendStreak) => void;
+  onUserUpdated: (user: User) => void;
+  onReportUpdated?: (report: ModerationReport) => void;
   onOpenProfile: (userId: string) => void;
   onOpenConversation: (convId: string) => void;
   onRestoredBackup: () => Promise<void>;
@@ -39,21 +56,37 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   posts,
   stories,
   conversations,
+  streaks,
+  reports = [],
   onAdminUpdateUser,
   onAdminDeleteUser,
   onDeletePost,
   onDeleteStory,
   onDeleteConversation,
+  onStreakUpdated,
+  onUserUpdated,
+  onReportUpdated,
   onOpenProfile,
   onOpenConversation,
   onRestoredBackup,
 }) => {
-  const [section, setSection] = useState<'users' | 'content' | 'groups'>('users');
+  const [section, setSection] = useState<'users' | 'reports' | 'content' | 'groups' | 'streaks'>('users');
   const [query, setQuery] = useState('');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+  const [confirmReportDeleteId, setConfirmReportDeleteId] = useState<string | null>(null);
+  const [reportBusyId, setReportBusyId] = useState<string | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
+
+  // Admin Streak Boost state
+  const [pairUserA, setPairUserA] = useState<string>(() => me.id);
+  const [pairUserB, setPairUserB] = useState<string>(
+    () => users.find((u) => u.id !== me.id)?.id || ''
+  );
+  const [customStreakCount, setCustomStreakCount] = useState('');
+  const [snapTargetUserId, setSnapTargetUserId] = useState<string>(() => me.id);
+  const [streakBusy, setStreakBusy] = useState(false);
 
   const handleExportBackup = async () => {
     setBackupBusy(true);
@@ -106,16 +139,152 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     apiRequest<AdminOverview>('/api/admin/overview')
       .then(setOverview)
       .catch(() => {});
-  }, [users.length, posts.length, stories.length, conversations.length]);
+  }, [users.length, posts.length, stories.length, conversations.length, reports.length]);
 
-  const filteredUsers = (overview?.users || users).filter(
+  const allUsers = overview?.users || users;
+  const allStreaks = overview?.streaks || streaks;
+
+  const mergedReportsMap = new Map<string, ModerationReport>();
+  for (const r of overview?.reports || []) mergedReportsMap.set(r.id, r);
+  for (const r of reports) mergedReportsMap.set(r.id, r);
+  const allReports = Array.from(mergedReportsMap.values()).sort(
+    (a, b) => b.createdAt - a.createdAt
+  );
+  const pendingReportsCount = allReports.filter((r) => r.status === 'pending').length;
+
+  const filteredUsers = allUsers.filter(
     (u) =>
       u.fullName.toLowerCase().includes(query.toLowerCase()) ||
       u.username.toLowerCase().includes(query.toLowerCase()) ||
       (u.contact || '').toLowerCase().includes(query.toLowerCase())
   );
 
+  const filteredReports = allReports.filter((r) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    const reporter = allUsers.find((u) => u.id === r.reporterId);
+    const target = allUsers.find((u) => u.id === r.targetUserId);
+    return (
+      r.reason.toLowerCase().includes(q) ||
+      (reporter?.fullName.toLowerCase().includes(q) ?? false) ||
+      (reporter?.username.toLowerCase().includes(q) ?? false) ||
+      (target?.fullName.toLowerCase().includes(q) ?? false) ||
+      (target?.username.toLowerCase().includes(q) ?? false)
+    );
+  });
+
+  const handleReportAction = async (
+    report: ModerationReport,
+    action: 'suspend' | 'dismiss' | 'resolve',
+    adminNote?: string
+  ) => {
+    setReportBusyId(report.id);
+    setBackupNotice(null);
+    try {
+      const res = await apiRequest<{ report: ModerationReport; updatedUser?: User }>(
+        `/api/admin/reports/${report.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ action, adminNote }),
+        }
+      );
+      onReportUpdated?.(res.report);
+      if (res.updatedUser) {
+        onUserUpdated(res.updatedUser);
+      }
+      setOverview((prev) =>
+        prev
+          ? {
+              ...prev,
+              reports: prev.reports.map((x) => (x.id === res.report.id ? res.report : x)),
+              users: res.updatedUser
+                ? prev.users.map((u) => (u.id === res.updatedUser!.id ? res.updatedUser! : u))
+                : prev.users,
+            }
+          : prev
+      );
+      setBackupNotice(
+        action === 'suspend'
+          ? 'تم تجميد الحساب المُبلَّغ عنه وإغلاق البلاغ.'
+          : action === 'dismiss'
+            ? 'تم تجاهل البلاغ.'
+            : 'تم تحديث حالة البلاغ.'
+      );
+    } catch (err) {
+      setBackupNotice(err instanceof Error ? err.message : 'تعذر تنفيذ الإجراء على البلاغ.');
+    } finally {
+      setReportBusyId(null);
+    }
+  };
+
   const allConversations = overview?.conversations || conversations;
+
+  const adjustFriendStreak = async (
+    userAId: string,
+    userBId: string,
+    opts: { delta?: number; setCount?: number }
+  ) => {
+    if (!userAId || !userBId || userAId === userBId) {
+      setBackupNotice('يرجى اختيار حسابين مختلفين لتعديل الستريك بينهما.');
+      return;
+    }
+    setStreakBusy(true);
+    setBackupNotice(null);
+    try {
+      const res = await apiRequest<{ ok: boolean; streak?: FriendStreak }>(
+        '/api/admin/streaks/adjust',
+        {
+          method: 'POST',
+          body: JSON.stringify({ userAId, userBId, ...opts }),
+        }
+      );
+      if (res.streak) {
+        onStreakUpdated(res.streak);
+        setOverview((prev) => {
+          if (!prev) return prev;
+          const exists = prev.streaks.some((s) => s.id === res.streak!.id);
+          const nextStreaks = exists
+            ? prev.streaks.map((s) => (s.id === res.streak!.id ? res.streak! : s))
+            : [...prev.streaks, res.streak!];
+          return { ...prev, streaks: nextStreaks };
+        });
+        setBackupNotice(`تم تحديث الستريك بين الصديقين إلى ${res.streak.count} يوم.`);
+      }
+    } catch (err) {
+      setBackupNotice(err instanceof Error ? err.message : 'تعذر تعديل الستريك.');
+    } finally {
+      setStreakBusy(false);
+    }
+  };
+
+  const adjustUserSnapScore = async (userId: string, snapDelta: number) => {
+    if (!userId) return;
+    setStreakBusy(true);
+    setBackupNotice(null);
+    try {
+      const res = await apiRequest<{ ok: boolean; user?: User }>('/api/admin/streaks/adjust', {
+        method: 'POST',
+        body: JSON.stringify({ snapUserId: userId, snapDelta }),
+      });
+      if (res.user) {
+        onUserUpdated(res.user);
+        setOverview((prev) =>
+          prev
+            ? { ...prev, users: prev.users.map((u) => (u.id === res.user!.id ? res.user! : u)) }
+            : prev
+        );
+        setBackupNotice(`تم تحديث نقاط سناب ${res.user.fullName} إلى ${res.user.snapCount ?? 0}.`);
+      }
+    } catch (err) {
+      setBackupNotice(err instanceof Error ? err.message : 'تعذر تعديل نقاط السناب.');
+    } finally {
+      setStreakBusy(false);
+    }
+  };
+
+  const selectedPairStreak = allStreaks.find(
+    (s) => pairUserA && pairUserB && s.userIds.includes(pairUserA) && s.userIds.includes(pairUserB)
+  );
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
@@ -207,7 +376,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       </div>
 
       {/* Section Tabs */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => setSection('users')}
@@ -219,6 +388,32 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         >
           <Users className="w-4 h-4" />
           <span>الحسابات ({filteredUsers.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('reports')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${
+            section === 'reports'
+              ? 'bg-rose-600 text-white'
+              : 'bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300'
+          }`}
+        >
+          <Flag className="w-4 h-4" />
+          <span className="tabular-nums">
+            البلاغات وطلبات الحظر ({pendingReportsCount})
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('streaks')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${
+            section === 'streaks'
+              ? 'bg-amber-500 text-white'
+              : 'bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300'
+          }`}
+        >
+          <Flame className="w-4 h-4" />
+          <span>الستريكات والسناب ({allStreaks.filter((s) => s.count > 0).length})</span>
         </button>
         <button
           type="button"
@@ -351,6 +546,234 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </div>
       )}
 
+      {/* Reports & Block Requests */}
+      {section === 'reports' && (
+        <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <Flag className="w-4 h-4 text-rose-600" />
+                <span>البلاغات وطلبات الحظر الواردة من الأعضاء</span>
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                كل بلاغ أو طلب حظر يصل هنا ومعه رسالة مباشرة لصندوق المحادثات تحتوي السبب للتصرف الفوري.
+              </p>
+            </div>
+            <span className="text-xs font-semibold text-rose-600 dark:text-rose-400 tabular-nums">
+              بانتظار المراجعة: {pendingReportsCount} · الإجمالي: {filteredReports.length}
+            </span>
+          </div>
+
+          {filteredReports.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-500 dark:text-zinc-400">
+              لا توجد بلاغات أو طلبات حظر مسجلة حالياً.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-zinc-800">
+              {filteredReports.map((r) => {
+                const reporter = allUsers.find((u) => u.id === r.reporterId);
+                const target = allUsers.find((u) => u.id === r.targetUserId);
+                const contextLabel =
+                  r.contextType === 'post'
+                    ? 'منشور'
+                    : r.contextType === 'chat'
+                      ? 'محادثة مباشرة'
+                      : 'ملف شخصي';
+                const statusLabel =
+                  r.status === 'pending'
+                    ? 'بانتظار التصرف'
+                    : r.adminAction === 'suspended'
+                      ? 'تم تجميد الحساب'
+                      : r.status === 'dismissed'
+                        ? 'تم التجاهل'
+                        : 'تمت المعالجة';
+
+                return (
+                  <div key={r.id} className="p-5 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span
+                          className={`font-bold ${
+                            r.kind === 'block'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-amber-600 dark:text-amber-400'
+                          }`}
+                        >
+                          {r.kind === 'block' ? '🚨 طلب حظر' : '⚠️ بلاغ'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-slate-500 dark:text-zinc-400">
+                          المصدر: {contextLabel}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1 text-slate-500 dark:text-zinc-400 tabular-nums">
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>{formatRelativeTime(r.createdAt)}</span>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={`font-semibold ${
+                            r.status === 'pending'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        >
+                          {statusLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200/70 dark:border-zinc-700/70 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar
+                            src={reporter?.avatarUrl}
+                            name={reporter?.fullName || 'مُبلِّغ'}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-[11px] text-slate-500 dark:text-zinc-400">المُبلِّغ</p>
+                            {reporter ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenProfile(reporter.id)}
+                                className="font-bold hover:underline truncate block"
+                              >
+                                {reporter.fullName} (@{reporter.username})
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-slate-400">حساب محذوف</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200/70 dark:border-rose-900/50 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar
+                            src={target?.avatarUrl}
+                            name={target?.fullName || 'مستهدف'}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                              الحساب المُبلَّغ عنه
+                            </p>
+                            {target ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenProfile(target.id)}
+                                className="font-bold hover:underline truncate block"
+                              >
+                                {target.fullName} (@{target.username})
+                                {target.isSuspended ? ' · موقوف' : ''}
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-slate-400">حساب محذوف</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-950/50 border border-slate-200 dark:border-zinc-800 text-xs leading-relaxed">
+                      <span className="font-bold text-slate-700 dark:text-zinc-200 ml-1.5">
+                        السبب:
+                      </span>
+                      <span className="text-slate-700 dark:text-zinc-300 whitespace-pre-wrap">
+                        {r.reason}
+                      </span>
+                      {r.adminNote && (
+                        <p className="mt-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                          ملاحظة الإدارة: {r.adminNote}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {target && !target.isSuspended && (
+                        <button
+                          type="button"
+                          disabled={reportBusyId === r.id}
+                          onClick={() => handleReportAction(r, 'suspend')}
+                          className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                          <span>تجميد الحساب</span>
+                        </button>
+                      )}
+
+                      {target &&
+                        target.role !== 'admin' &&
+                        (confirmReportDeleteId === r.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={reportBusyId === r.id}
+                              onClick={async () => {
+                                setReportBusyId(r.id);
+                                try {
+                                  await onAdminDeleteUser(target.id);
+                                  await handleReportAction(r, 'resolve', 'تم حذف الحساب نهائياً');
+                                } finally {
+                                  setConfirmReportDeleteId(null);
+                                  setReportBusyId(null);
+                                }
+                              }}
+                              className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                            >
+                              تأكيد الحذف النهائي
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmReportDeleteId(null)}
+                              className="px-2.5 py-2 rounded-xl text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={reportBusyId === r.id}
+                            onClick={() => setConfirmReportDeleteId(r.id)}
+                            className="px-3.5 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-600 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>حذف الحساب نهائياً</span>
+                          </button>
+                        ))}
+
+                      {r.conversationId && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenConversation(r.conversationId!)}
+                          className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800 text-xs font-semibold flex items-center gap-1.5"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>فتح المحادثة</span>
+                        </button>
+                      )}
+
+                      {r.status === 'pending' && (
+                        <button
+                          type="button"
+                          disabled={reportBusyId === r.id}
+                          onClick={() => handleReportAction(r, 'dismiss')}
+                          className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 text-xs font-semibold text-slate-600 dark:text-zinc-300 disabled:opacity-50"
+                        >
+                          تجاهل البلاغ
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Content Moderation */}
       {section === 'content' && (
         <div className="space-y-4">
@@ -470,6 +893,215 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               </div>
             </div>
           ))}
+        </div>
+      )}
+      {/* Streaks & Snap Management */}
+      {section === 'streaks' && (
+        <div className="space-y-5">
+          {/* Boost Friend Streak Card */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold flex items-center gap-2">
+                  <Flame className="w-5 h-5 text-amber-500 fill-amber-500" />
+                  <span>زيادة أو تعديل الستريك بين صديقين</span>
+                </h3>
+                <span className="text-xs font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                  الحالي: {selectedPairStreak?.count ?? 0} يوم
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    الحساب الأول
+                  </label>
+                  <select
+                    value={pairUserA}
+                    onChange={(e) => setPairUserA(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs"
+                  >
+                    {allUsers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.fullName} (@{u.username})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    الحساب الثاني
+                  </label>
+                  <select
+                    value={pairUserB}
+                    onChange={(e) => setPairUserB(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs"
+                  >
+                    {allUsers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.fullName} (@{u.username})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {[1, 5, 10, 30, 100].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    disabled={streakBusy}
+                    onClick={() => adjustFriendStreak(pairUserA, pairUserB, { delta: d })}
+                    className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-bold hover:bg-amber-500 hover:text-white transition tabular-nums disabled:opacity-50"
+                  >
+                    +{d} يوم
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={streakBusy}
+                  onClick={() => adjustFriendStreak(pairUserA, pairUserB, { setCount: 0 })}
+                  className="px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-800 text-rose-600 text-xs font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-50"
+                >
+                  تصفير
+                </button>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const num = Number(customStreakCount);
+                  if (!Number.isFinite(num) || num < 0) return;
+                  adjustFriendStreak(pairUserA, pairUserB, { setCount: num });
+                  setCustomStreakCount('');
+                }}
+                className="flex items-center gap-2 pt-1"
+              >
+                <input
+                  type="number"
+                  min={0}
+                  max={99999}
+                  value={customStreakCount}
+                  onChange={(e) => setCustomStreakCount(e.target.value)}
+                  placeholder="أو اكتب عدد الأيام المطلوب (مثال: 50)"
+                  className="flex-1 h-10 px-3 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={streakBusy || customStreakCount === ''}
+                  className="h-10 px-4 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-semibold disabled:opacity-50"
+                >
+                  تعيين
+                </button>
+              </form>
+            </div>
+
+            {/* Boost User Snap Score Card */}
+            <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-emerald-500" />
+                  <span>زيادة نقاط السناب للحسابات (Snap Score)</span>
+                </h3>
+                <span className="text-xs font-bold text-emerald-600 tabular-nums">
+                  {allUsers.find((u) => u.id === snapTargetUserId)?.snapCount ?? 0} لقطة
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  اختر المستخدم
+                </label>
+                <select
+                  value={snapTargetUserId}
+                  onChange={(e) => setSnapTargetUserId(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs"
+                >
+                  {allUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.fullName} (@{u.username}) · {u.snapCount ?? 0} سناب
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {[1, 10, 50, 100, 500].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    disabled={streakBusy}
+                    onClick={() => adjustUserSnapScore(snapTargetUserId, d)}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-bold hover:bg-emerald-600 hover:text-white transition tabular-nums disabled:opacity-50"
+                  >
+                    +{d} سناب
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* All Friend Streaks List */}
+          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between">
+              <h4 className="text-sm font-bold">سجل الستريكات النشطة بين الأصدقاء</h4>
+              <span className="text-xs text-slate-500 tabular-nums">{allStreaks.length} سجل</span>
+            </div>
+            {allStreaks.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-zinc-400">
+                لا توجد ستريكات مسجلة بعد. عند تبادل الصور اليومية في الدردشة أو زيادتها من الأعلى ستظهر هنا.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-zinc-800">
+                {allStreaks.map((st) => {
+                  const u1 = allUsers.find((u) => u.id === st.userIds[0]);
+                  const u2 = allUsers.find((u) => u.id === st.userIds[1]);
+                  return (
+                    <div
+                      key={st.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex items-center -space-x-2 space-x-reverse shrink-0">
+                          <Avatar src={u1?.avatarUrl} name={u1?.fullName || 'عضو'} size="sm" />
+                          <Avatar src={u2?.avatarUrl} name={u2?.fullName || 'عضو'} size="sm" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold truncate">
+                            {u1?.fullName || 'مستخدم'} × {u2?.fullName || 'مستخدم'}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-zinc-400">
+                            <span className="text-amber-600 dark:text-amber-400 font-bold tabular-nums">
+                              🔥 {st.count} يوم
+                            </span>
+                            {st.lastStreakDay ? ` · آخر تحديث: ${st.lastStreakDay}` : ' · متوقف / بانتظار الصديقين'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {[1, 5, 10].map((d) => (
+                          <button
+                            key={d}
+                            type="button"
+                            disabled={streakBusy}
+                            onClick={() =>
+                              adjustFriendStreak(st.userIds[0], st.userIds[1], { delta: d })
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-bold hover:bg-amber-500 hover:text-white flex items-center gap-1 tabular-nums"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>{d}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

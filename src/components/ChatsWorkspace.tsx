@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Camera,
   Check,
   CheckCheck,
+  Flag,
+  Flame,
   Image as ImageIcon,
   Info,
   LogOut,
@@ -13,6 +16,7 @@ import {
   PhoneMissed,
   PhoneOutgoing,
   Plus,
+  RefreshCw,
   Search,
   Send,
   Square,
@@ -21,16 +25,27 @@ import {
   Users,
   Video,
   X,
+  ZoomIn,
 } from 'lucide-react';
-import type { CallRecord, ChatMessage, Conversation, PostItem, User } from '../types';
+import type {
+  CallRecord,
+  ChatMessage,
+  Conversation,
+  FriendStreak,
+  PostItem,
+  User,
+} from '../types';
 import {
   apiRequest,
   formatDuration,
   formatRelativeTime,
   uploadAudioBlob,
+  uploadDataUrl,
   uploadMediaFile,
 } from '../utils/api';
 import { Avatar, UserBadges } from './Avatar';
+import { ImageLightboxModal } from './ImageLightboxModal';
+import type { ReportTarget } from './ReportBlockModal';
 
 interface ChatsWorkspaceProps {
   me: User;
@@ -39,6 +54,7 @@ interface ChatsWorkspaceProps {
   conversations: Conversation[];
   messages: ChatMessage[];
   calls: CallRecord[];
+  streaks: FriendStreak[];
   activeConversationId: string | null;
   onlineUserIds: string[];
   typingMap: Record<string, string[]>;
@@ -52,6 +68,9 @@ interface ChatsWorkspaceProps {
   onConversationDeleted: (convId: string) => void;
   onMessageCreated: (msg: ChatMessage) => void;
   onMessageDeleted: (msgId: string) => void;
+  onStreakUpdated?: (streak: FriendStreak) => void;
+  onMeSnapUpdated?: (snapCount: number) => void;
+  onReportUser?: (target: ReportTarget) => void;
 }
 
 export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
@@ -61,6 +80,7 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
   conversations,
   messages,
   calls,
+  streaks,
   activeConversationId,
   onlineUserIds,
   typingMap,
@@ -74,6 +94,9 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
   onConversationDeleted,
   onMessageCreated,
   onMessageDeleted,
+  onStreakUpdated,
+  onMeSnapUpdated,
+  onReportUser,
 }) => {
   const [listFilter, setListFilter] = useState<'all' | 'groups' | 'calls'>('all');
   const [search, setSearch] = useState('');
@@ -96,6 +119,19 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
   const [creatingGroup, setCreatingGroup] = useState(false);
 
+  // Snap Camera Modal
+  const [showSnapCamera, setShowSnapCamera] = useState(false);
+  const [snapFacing, setSnapFacing] = useState<'user' | 'environment'>('user');
+  const [snapPreviewDataUrl, setSnapPreviewDataUrl] = useState<string | null>(null);
+  const [snapCaption, setSnapCaption] = useState('');
+  const [snapCameraError, setSnapCameraError] = useState<string | null>(null);
+  const [snapActionError, setSnapActionError] = useState<string | null>(null);
+  const [snapVideoReady, setSnapVideoReady] = useState(false);
+  const [chatActionError, setChatActionError] = useState<string | null>(null);
+  const [zoomImage, setZoomImage] = useState<{ src: string; caption?: string } | null>(null);
+  const snapVideoRef = useRef<HTMLVideoElement | null>(null);
+  const snapStreamRef = useRef<MediaStream | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const activeConv = conversations.find((c) => c.id === activeConversationId) || null;
@@ -117,6 +153,34 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
       apiRequest(`/api/conversations/${activeConv.id}/read`, { method: 'POST' }).catch(() => {});
     }
   }, [activeConv?.id, activeMessages.length, me.id]);
+
+  const getStreakMeta = (otherUserId: string | null) => {
+    if (!otherUserId || otherUserId === me.id) return null;
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const st = streaks.find(
+      (s) => s.userIds.includes(me.id) && s.userIds.includes(otherUserId)
+    );
+    const myTs = st?.lastSnapAtByUser?.[me.id];
+    const otherTs = st?.lastSnapAtByUser?.[otherUserId];
+    const iSnappedToday = Boolean(myTs && new Date(myTs).toISOString().slice(0, 10) === todayKey);
+    const otherSnappedToday = Boolean(
+      otherTs && new Date(otherTs).toISOString().slice(0, 10) === todayKey
+    );
+    const count = st?.count ?? 0;
+
+    let statusText = '';
+    if (count > 0 && iSnappedToday && otherSnappedToday) {
+      statusText = 'مكتمل اليوم';
+    } else if (iSnappedToday && !otherSnappedToday) {
+      statusText = 'أرسلت اليوم · بانتظار صديقك';
+    } else if (!iSnappedToday && otherSnappedToday) {
+      statusText = 'صديقك أرسل · صوّر الآن لليوم';
+    } else if (count > 0) {
+      statusText = 'أرسلا صورة اليوم للحفاظ على الستريك';
+    }
+
+    return { count, iSnappedToday, otherSnappedToday, statusText };
+  };
 
   const getConvInfo = (conv: Conversation) => {
     if (conv.type === 'group') {
@@ -142,6 +206,167 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
     };
   };
 
+  // Manage live Snap Camera stream
+  useEffect(() => {
+    if (!showSnapCamera || snapPreviewDataUrl) {
+      setSnapVideoReady(false);
+      if (snapStreamRef.current) {
+        snapStreamRef.current.getTracks().forEach((t) => t.stop());
+        snapStreamRef.current = null;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setSnapVideoReady(false);
+    setSnapCameraError(null);
+    setSnapActionError(null);
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setSnapCameraError('المتصفح لا يدعم تشغيل الكاميرا المباشرة هنا، يمكنك التصوير عبر كاميرا الجهاز أدناه.');
+      return;
+    }
+
+    const startCamera = async () => {
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: snapFacing } },
+          audio: false,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+      if (cancelled) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      snapStreamRef.current = stream;
+      const video = snapVideoRef.current;
+      if (video) {
+        video.srcObject = stream;
+        video.play().catch(() => {});
+        if (video.readyState >= 2 && video.videoWidth > 0) {
+          setSnapVideoReady(true);
+        }
+      }
+    };
+
+    startCamera().catch(() => {
+      if (!cancelled) {
+        setSnapCameraError('تعذر تشغيل الكاميرا المباشرة؛ تأكد من منح الإذن أو استخدم التصوير عبر الجهاز أدناه.');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (snapStreamRef.current) {
+        snapStreamRef.current.getTracks().forEach((t) => t.stop());
+        snapStreamRef.current = null;
+      }
+    };
+  }, [showSnapCamera, snapFacing, snapPreviewDataUrl]);
+
+  const handleCaptureSnapFrame = () => {
+    setSnapActionError(null);
+    const video = snapVideoRef.current;
+    if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
+      setSnapActionError('الكاميرا لا تزال قيد التهيئة؛ انتظر ثانية واحدة أو التقط صورة من الجهاز أدناه.');
+      return;
+    }
+    const maxDim = 1280;
+    let width = video.videoWidth;
+    let height = video.videoHeight;
+    if (width > maxDim || height > maxDim) {
+      const ratio = Math.min(maxDim / width, maxDim / height);
+      width = Math.max(1, Math.round(width * ratio));
+      height = Math.max(1, Math.round(height * ratio));
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      setSnapActionError('تعذر معالجة الصورة الملتقطة.');
+      return;
+    }
+    ctx.drawImage(video, 0, 0, width, height);
+    setSnapPreviewDataUrl(canvas.toDataURL('image/jpeg', 0.86));
+  };
+
+  const handleSnapFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setSnapActionError(null);
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawUrl = String(reader.result || '');
+      if (!rawUrl) {
+        setSnapActionError('تعذر قراءة الصورة المختارة.');
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1280;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          setSnapPreviewDataUrl(canvas.toDataURL('image/jpeg', 0.86));
+        } else {
+          setSnapPreviewDataUrl(rawUrl);
+        }
+      };
+      img.onerror = () => setSnapActionError('تعذر تحميل الصورة المختارة.');
+      img.src = rawUrl;
+    };
+    reader.onerror = () => setSnapActionError('تعذر قراءة ملف الصورة.');
+    reader.readAsDataURL(file);
+  };
+
+  const handleSendCapturedSnap = async () => {
+    if (!activeConv || !snapPreviewDataUrl || sending) return;
+    setSending(true);
+    setSnapActionError(null);
+    try {
+      const uploaded = await uploadDataUrl(snapPreviewDataUrl);
+      const res = await apiRequest<{
+        message: ChatMessage;
+        snapCount?: number;
+        streak?: FriendStreak | null;
+      }>(`/api/conversations/${activeConv.id}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'image',
+          mediaUrl: uploaded.url,
+          text: snapCaption.trim(),
+        }),
+      });
+      onMessageCreated(res.message);
+      if (res.streak) onStreakUpdated?.(res.streak);
+      if (typeof res.snapCount === 'number') onMeSnapUpdated?.(res.snapCount);
+      setSnapPreviewDataUrl(null);
+      setSnapCaption('');
+      setShowSnapCamera(false);
+    } catch (err) {
+      setSnapActionError(
+        err instanceof Error ? err.message : 'تعذر إرسال السناب حالياً، يرجى المحاولة مجدداً.'
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
   const filteredConversations = conversations.filter((conv) => {
     if (listFilter === 'groups' && conv.type !== 'group') return false;
     const info = getConvInfo(conv);
@@ -152,6 +377,7 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
     e.preventDefault();
     if (!activeConv || !text.trim() || sending) return;
     setSending(true);
+    setChatActionError(null);
     try {
       const res = await apiRequest<{ message: ChatMessage }>(
         `/api/conversations/${activeConv.id}/messages`,
@@ -163,6 +389,8 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
       onMessageCreated(res.message);
       setText('');
       onSendTyping(activeConv.id, false);
+    } catch (err) {
+      setChatActionError(err instanceof Error ? err.message : 'تعذر إرسال الرسالة.');
     } finally {
       setSending(false);
     }
@@ -170,22 +398,29 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
 
   const handleUploadMedia = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !activeConv) return;
     setSending(true);
+    setChatActionError(null);
     try {
       const uploaded = await uploadMediaFile(file);
-      const res = await apiRequest<{ message: ChatMessage }>(
-        `/api/conversations/${activeConv.id}/messages`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            kind: uploaded.mediaType,
-            mediaUrl: uploaded.url,
-            text: '',
-          }),
-        }
-      );
+      const res = await apiRequest<{
+        message: ChatMessage;
+        snapCount?: number;
+        streak?: FriendStreak | null;
+      }>(`/api/conversations/${activeConv.id}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: uploaded.mediaType,
+          mediaUrl: uploaded.url,
+          text: '',
+        }),
+      });
       onMessageCreated(res.message);
+      if (res.streak) onStreakUpdated?.(res.streak);
+      if (typeof res.snapCount === 'number') onMeSnapUpdated?.(res.snapCount);
+    } catch (err) {
+      setChatActionError(err instanceof Error ? err.message : 'فشل إرسال الوسائط.');
     } finally {
       setSending(false);
     }
@@ -465,6 +700,7 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
             ) : (
               filteredConversations.map((conv) => {
                 const info = getConvInfo(conv);
+                const streakMeta = !info.isGroup && info.otherUser ? getStreakMeta(info.otherUser.id) : null;
                 const isSelected = activeConv?.id === conv.id;
                 const unreadCount = messages.filter(
                   (m) => m.conversationId === conv.id && !m.readBy.includes(me.id)
@@ -490,13 +726,22 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
                         isOnline={info.isOnline}
                       />
                       <div className="min-w-0">
-                        <p className="text-sm font-bold truncate flex items-center gap-1">
+                        <p className="text-sm font-bold truncate flex items-center gap-1.5">
                           <span className="truncate">{info.title}</span>
                           {info.otherUser && (
                             <UserBadges
                               isVerified={info.otherUser.isVerified}
                               isAdmin={info.otherUser.role === 'admin'}
                             />
+                          )}
+                          {streakMeta && (streakMeta.count > 0 || streakMeta.iSnappedToday || streakMeta.otherSnappedToday) && (
+                            <span
+                              className="inline-flex items-center gap-0.5 text-xs font-bold text-amber-600 dark:text-amber-400 tabular-nums shrink-0"
+                              title={streakMeta.statusText || 'ستريك الأصدقاء'}
+                            >
+                              <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                              <span>{streakMeta.count}</span>
+                            </span>
                           )}
                         </p>
                         <p className="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">
@@ -562,6 +807,7 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
           ) : (
             (() => {
               const info = getConvInfo(activeConv);
+              const streakMeta = !info.isGroup && info.otherUser ? getStreakMeta(info.otherUser.id) : null;
               const isGroupAdmin =
                 me.role === 'admin' || activeConv.adminIds.includes(me.id);
 
@@ -590,18 +836,30 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
                         }}
                       />
                       <div className="min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (info.otherUser) onOpenProfile(info.otherUser.id);
-                            else if (activeConv.type === 'group') setShowGroupInfo(true);
-                          }}
-                          className="text-sm font-bold truncate hover:underline block text-right"
-                        >
-                          {info.title}
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (info.otherUser) onOpenProfile(info.otherUser.id);
+                              else if (activeConv.type === 'group') setShowGroupInfo(true);
+                            }}
+                            className="text-sm font-bold truncate hover:underline block text-right"
+                          >
+                            {info.title}
+                          </button>
+                          {streakMeta && (streakMeta.count > 0 || streakMeta.iSnappedToday || streakMeta.otherSnappedToday) && (
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 tabular-nums shrink-0">
+                              <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                              <span>{streakMeta.count}</span>
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-emerald-600 dark:text-emerald-400 truncate">
-                          {typingUserIds.length > 0 ? 'يكتب الآن...' : info.subtitle}
+                          {typingUserIds.length > 0
+                            ? 'يكتب الآن...'
+                            : streakMeta?.statusText
+                              ? `${info.subtitle} · ${streakMeta.statusText}`
+                              : info.subtitle}
                         </p>
                       </div>
                     </div>
@@ -626,6 +884,28 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
                         <Video className="w-4 h-4" />
                         <span className="hidden sm:inline">فيديو</span>
                       </button>
+                      {!info.isGroup &&
+                        info.otherUser &&
+                        info.otherUser.id !== me.id &&
+                        info.otherUser.role !== 'admin' &&
+                        onReportUser && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onReportUser({
+                                user: info.otherUser!,
+                                initialKind: 'report',
+                                contextType: 'chat',
+                                contextId: activeConv.id,
+                              })
+                            }
+                            className="min-h-[40px] min-w-[40px] rounded-xl border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center transition"
+                            title="إبلاغ أو طلب حظر للمدير"
+                            aria-label="إبلاغ أو طلب حظر"
+                          >
+                            <Flag className="w-4 h-4" />
+                          </button>
+                        )}
                       {activeConv.type === 'group' && (
                         <button
                           type="button"
@@ -680,12 +960,27 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
                             )}
 
                             {msg.kind === 'image' && msg.mediaUrl && (
-                              <img
-                                src={msg.mediaUrl}
-                                alt="صورة مرسلة"
-                                referrerPolicy="no-referrer"
-                                className="rounded-xl max-h-64 w-full object-cover mb-1.5"
-                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setZoomImage({
+                                    src: msg.mediaUrl || '',
+                                    caption: msg.text || undefined,
+                                  })
+                                }
+                                className="relative group/img block w-full overflow-hidden rounded-xl mb-1.5 focus:outline-none"
+                                title="اضغط للتكبير ووضع ملء الشاشة"
+                              >
+                                <img
+                                  src={msg.mediaUrl}
+                                  alt="صورة مرسلة"
+                                  referrerPolicy="no-referrer"
+                                  className="rounded-xl max-h-64 w-full object-cover"
+                                />
+                                <span className="absolute bottom-2 left-2 p-1.5 rounded-lg bg-black/60 text-white opacity-0 group-hover/img:opacity-100 transition">
+                                  <ZoomIn className="w-3.5 h-3.5" />
+                                </span>
+                              </button>
                             )}
 
                             {msg.kind === 'video' && msg.mediaUrl && (
@@ -761,10 +1056,39 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
                   </div>
 
                   {/* Composer */}
+                  {chatActionError && (
+                    <div className="px-4 py-2 bg-rose-50 dark:bg-rose-950/40 border-t border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+                      <span>{chatActionError}</span>
+                      <button
+                        type="button"
+                        onClick={() => setChatActionError(null)}
+                        className="text-rose-500 hover:text-rose-700"
+                        aria-label="إخفاء التنبيه"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                   <form
                     onSubmit={handleSendText}
                     className="p-3 bg-white dark:bg-zinc-900 border-t border-slate-200 dark:border-zinc-800 flex items-center gap-2"
                   >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSnapPreviewDataUrl(null);
+                        setSnapCaption('');
+                        setSnapActionError(null);
+                        setShowSnapCamera(true);
+                      }}
+                      className="min-h-[42px] px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition"
+                      title="التقاط سناب بالكاميرا (+1 للستريك)"
+                      aria-label="التقاط سناب بالكاميرا"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span className="hidden sm:inline">ستريك</span>
+                    </button>
+
                     <label
                       className="min-h-[42px] min-w-[42px] rounded-xl border border-slate-200 dark:border-zinc-700 flex items-center justify-center text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer shrink-0"
                       title="إرفاق صورة أو فيديو"
@@ -1077,6 +1401,161 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
           </div>
         </div>
       )}
+      {/* Snap Camera Modal */}
+      {showSnapCamera && activeConv && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Flame className="w-5 h-5 text-amber-500 fill-amber-500" />
+                <h3 className="font-bold text-sm">كاميرا سناب (+1 للستريك)</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSnapCamera(false);
+                  setSnapPreviewDataUrl(null);
+                  setSnapActionError(null);
+                }}
+                className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-slate-100 dark:hover:bg-zinc-800"
+                aria-label="إغلاق الكاميرا"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              {snapActionError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+                  {snapActionError}
+                </div>
+              )}
+
+              {snapCameraError && !snapPreviewDataUrl ? (
+                <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 space-y-3">
+                  <p>{snapCameraError}</p>
+                  <label className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold cursor-pointer transition">
+                    <Camera className="w-4 h-4" />
+                    <span>التقاط صورة من الكاميرا / الملفات</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handleSnapFilePicked}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              ) : snapPreviewDataUrl ? (
+                <div className="space-y-3">
+                  <img
+                    src={snapPreviewDataUrl}
+                    alt="معاينة سناب"
+                    className="w-full max-h-80 object-cover rounded-2xl bg-black"
+                  />
+                  <input
+                    type="text"
+                    value={snapCaption}
+                    onChange={(e) => setSnapCaption(e.target.value)}
+                    placeholder="أضف تعليقاً على السناب (اختياري)..."
+                    className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSnapPreviewDataUrl(null);
+                        setSnapActionError(null);
+                      }}
+                      className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs font-semibold"
+                    >
+                      إعادة التصوير
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={handleSendCapturedSnap}
+                      className="min-h-[42px] px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Send className="w-4 h-4" />
+                      <span>{sending ? 'جاري الإرسال...' : 'إرسال سناب (+1)'}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="relative rounded-2xl overflow-hidden bg-black aspect-[3/4] max-h-80 mx-auto">
+                    <video
+                      ref={snapVideoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      onLoadedMetadata={() => {
+                        snapVideoRef.current?.play().catch(() => {});
+                        if ((snapVideoRef.current?.videoWidth || 0) > 0) {
+                          setSnapVideoReady(true);
+                        }
+                      }}
+                      onCanPlay={() => {
+                        if ((snapVideoRef.current?.videoWidth || 0) > 0) {
+                          setSnapVideoReady(true);
+                        }
+                      }}
+                      className="w-full h-full object-cover"
+                    />
+                    {!snapVideoReady && (
+                      <div className="absolute inset-0 flex items-center justify-center text-xs text-white/80 bg-black/40">
+                        جاري تشغيل الكاميرا...
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSnapFacing((f) => (f === 'user' ? 'environment' : 'user'))
+                      }
+                      className="w-11 h-11 rounded-full border border-slate-200 dark:border-zinc-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-zinc-800"
+                      title="تبديل الكاميرا"
+                    >
+                      <RefreshCw className="w-5 h-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCaptureSnapFrame}
+                      className={`w-16 h-16 rounded-full border-4 border-amber-500 bg-white dark:bg-zinc-800 transition flex items-center justify-center shadow-lg ${
+                        snapVideoReady ? 'hover:scale-105' : 'opacity-70'
+                      }`}
+                      title="التقاط سناب"
+                    >
+                      <span className="w-11 h-11 rounded-full bg-amber-500 block" />
+                    </button>
+                    <label
+                      className="w-11 h-11 rounded-full border border-slate-200 dark:border-zinc-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+                      title="التقاط من كاميرا الجهاز أو اختيار صورة"
+                    >
+                      <ImageIcon className="w-5 h-5" />
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={handleSnapFilePicked}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ImageLightboxModal
+        src={zoomImage?.src || null}
+        caption={zoomImage?.caption}
+        onClose={() => setZoomImage(null)}
+      />
     </div>
   );
 };

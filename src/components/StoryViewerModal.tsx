@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Eye, Send, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, Send, Trash2, X, ZoomIn } from 'lucide-react';
 import type { StoryItem, User } from '../types';
 import { formatRelativeTime } from '../utils/api';
 import { Avatar, UserBadges } from './Avatar';
+import { ImageLightboxModal } from './ImageLightboxModal';
 
 interface StoryViewerModalProps {
   me: User;
@@ -35,6 +36,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
   const [index, setIndex] = useState(0);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
+  const [zoomedSrc, setZoomedSrc] = useState<string | null>(null);
 
   useEffect(() => {
     setIndex(0);
@@ -132,6 +134,17 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
+              {currentStory.mediaType === 'image' && currentStory.mediaUrl && (
+                <button
+                  type="button"
+                  onClick={() => setZoomedSrc(currentStory.mediaUrl)}
+                  className="min-h-[40px] min-w-[40px] rounded-full bg-black/50 text-white hover:bg-black/80 flex items-center justify-center transition-colors"
+                  title="تكبير الصورة وملء الشاشة"
+                  aria-label="تكبير الصورة"
+                >
+                  <ZoomIn className="w-4 h-4" />
+                </button>
+              )}
               {canDelete && (
                 <button
                   type="button"
@@ -218,6 +231,13 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
           )}
         </div>
       </div>
+
+      <ImageLightboxModal
+        src={zoomedSrc}
+        caption={currentStory.textOverlay}
+        authorName={author.fullName}
+        onClose={() => setZoomedSrc(null)}
+      />
     </div>
   );
 };

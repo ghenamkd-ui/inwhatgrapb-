@@ -2,10 +2,14 @@ import React, { useState } from 'react';
 import {
   Ban,
   Bookmark,
+  Calendar,
   CheckCircle2,
   Download,
   Edit3,
   Film,
+  Flag,
+  Flame,
+  Gamepad2,
   Grid,
   MessageSquare,
   Phone,
@@ -14,15 +18,20 @@ import {
   Upload,
   Video,
   X,
+  ZoomIn,
 } from 'lucide-react';
-import type { PostItem, User } from '../types';
+import type { FriendStreak, GameScoreEntry, PostItem, User } from '../types';
 import { apiRequest, uploadMediaFile } from '../utils/api';
 import { Avatar, UserBadges } from './Avatar';
+import { ImageLightboxModal } from './ImageLightboxModal';
+import type { ReportTarget } from './ReportBlockModal';
 
 interface ProfileViewProps {
   me: User;
   profileUser: User;
   posts: PostItem[];
+  streaks?: FriendStreak[];
+  gameScore?: GameScoreEntry;
   onlineUserIds: string[];
   onUpdatedMe: (user: User) => void;
   onToggleFollow: (userId: string) => void;
@@ -31,12 +40,15 @@ interface ProfileViewProps {
   onDeletePost: (postId: string) => void;
   onAdminUpdateUser: (userId: string, patch: Partial<User>) => Promise<void>;
   onAdminDeleteUser: (userId: string) => Promise<void>;
+  onReportUser?: (target: ReportTarget) => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   me,
   profileUser,
   posts,
+  streaks = [],
+  gameScore,
   onlineUserIds,
   onUpdatedMe,
   onToggleFollow,
@@ -45,6 +57,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onDeletePost,
   onAdminUpdateUser,
   onAdminDeleteUser,
+  onReportUser,
 }) => {
   const [tab, setTab] = useState<'posts' | 'reels' | 'saved'>('posts');
   const [editing, setEditing] = useState(false);
@@ -54,6 +67,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [zoomImage, setZoomImage] = useState<{ src: string; caption?: string } | null>(null);
 
   const handleDownloadMyBackup = async () => {
     setBackingUp(true);
@@ -119,6 +133,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             name={profileUser.fullName}
             size="xl"
             isOnline={onlineUserIds.includes(profileUser.id)}
+            onClick={
+              profileUser.avatarUrl
+                ? () => setZoomImage({ src: profileUser.avatarUrl, caption: profileUser.fullName })
+                : undefined
+            }
           />
 
           <div className="flex-1 text-center sm:text-right space-y-4 w-full">
@@ -134,6 +153,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <p className="text-sm text-slate-500 dark:text-zinc-400" dir="ltr">
                   @{profileUser.username}
                 </p>
+                {profileUser.createdAt && (
+                  <p className="mt-1 inline-flex items-center justify-center sm:justify-start gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                    <Calendar className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>
+                      انضم في{' '}
+                      {new Date(profileUser.createdAt).toLocaleDateString('ar-OM', {
+                        year: 'numeric',
+                        month: 'long',
+                        day: 'numeric',
+                      })}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span dir="ltr" className="tabular-nums">
+                      {new Date(profileUser.createdAt).toISOString().slice(0, 10).replace(/-/g, '/')}
+                    </span>
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2">
@@ -201,10 +237,35 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     >
                       <Video className="w-4 h-4" />
                     </button>
+                    {profileUser.role !== 'admin' && onReportUser && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onReportUser({
+                            user: profileUser,
+                            initialKind: 'report',
+                            contextType: 'user',
+                            contextId: profileUser.id,
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold flex items-center gap-1.5 transition"
+                        title="إبلاغ أو حظر هذا الحساب (يُرسل السبب للمدير)"
+                      >
+                        <Flag className="w-3.5 h-3.5" />
+                        <span>إبلاغ / حظر</span>
+                      </button>
+                    )}
                   </>
                 )}
               </div>
             </div>
+
+            {!isMe && me.blockedUsers?.includes(profileUser.id) && (
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                <Ban className="w-3.5 h-3.5" />
+                <span>تم إرسال طلب حظر هذا الحساب مع السبب إلى مدير التطبيق للمراجعة</span>
+              </p>
+            )}
 
             {profileUser.bio && (
               <p className="text-sm text-slate-700 dark:text-zinc-300 leading-relaxed max-w-xl">
@@ -219,7 +280,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
 
             {/* Stats Row */}
-            <div className="flex items-center justify-center sm:justify-start gap-8 pt-1">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-6 sm:gap-8 pt-1">
               <div>
                 <span className="text-base font-bold tabular-nums">
                   {userPosts.length + userReels.length}
@@ -238,6 +299,46 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </span>
                 <span className="text-xs text-slate-500 dark:text-zinc-400 mr-1.5">يتابع</span>
               </div>
+              <div className="flex items-center gap-1">
+                <Flame className="w-4 h-4 text-amber-500 fill-amber-500" />
+                <span className="text-base font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                  {profileUser.snapCount ?? 0}
+                </span>
+                <span className="text-xs text-slate-500 dark:text-zinc-400 mr-1">نقاط سناب</span>
+              </div>
+              {gameScore && gameScore.totalPoints > 0 && (
+                <div className="flex items-center gap-1">
+                  <Gamepad2 className="w-4 h-4 text-emerald-500" />
+                  <span className="text-base font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                    {gameScore.totalPoints}
+                  </span>
+                  <span className="text-xs text-slate-500 dark:text-zinc-400 mr-1">
+                    نقاط ألعاب ({gameScore.totalWins} فوز)
+                  </span>
+                </div>
+              )}
+              {(() => {
+                const pairStreak =
+                  !isMe
+                    ? streaks.find(
+                        (s) => s.userIds.includes(me.id) && s.userIds.includes(profileUser.id) && s.count > 0
+                      )
+                    : null;
+                const activeTotal = streaks
+                  .filter((s) => s.userIds.includes(profileUser.id) && s.count > 0)
+                  .reduce((sum, s) => sum + s.count, 0);
+                if (!pairStreak && activeTotal <= 0) return null;
+                return (
+                  <div>
+                    <span className="text-base font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                      {pairStreak ? pairStreak.count : activeTotal}
+                    </span>
+                    <span className="text-xs text-slate-500 dark:text-zinc-400 mr-1.5">
+                      {pairStreak ? 'ستريك بينكما' : 'مجموع الستريك'}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Admin Dominion Bar when Admin views another user */}
@@ -352,6 +453,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
               <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-3 text-white text-xs font-semibold">
                 <span className="tabular-nums">{item.likes.length} إعجاب</span>
+                {item.mediaType === 'image' && item.mediaUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setZoomImage({ src: item.mediaUrl, caption: item.caption })}
+                    className="p-2 rounded-full bg-white/20 text-white hover:bg-white/35"
+                    title="تكبير الصورة ووضع ملء الشاشة"
+                    aria-label="تكبير الصورة"
+                  >
+                    <ZoomIn className="w-4 h-4" />
+                  </button>
+                )}
                 {(me.role === 'admin' || item.authorId === me.id) && (
                   <button
                     type="button"
@@ -434,6 +546,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
       )}
+
+      <ImageLightboxModal
+        src={zoomImage?.src || null}
+        caption={zoomImage?.caption}
+        authorName={profileUser.fullName}
+        onClose={() => setZoomImage(null)}
+      />
     </div>
   );
 };

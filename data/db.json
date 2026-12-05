@@ -1,0 +1,407 @@
+{
+  "users": [
+    {
+      "id": "usr_admin_sole",
+      "username": "inwhatgrap",
+      "fullName": "الحساب الرسمي للتطبيق",
+      "contact": "ghenamkd@gmail.com",
+      "passwordHash": "53966d6ed5d76c225b46e58b7169c276:7c726637a80b0e30181a16f7a52be0d9f9511d54fc49a0a7ee939440db90849fdc742d15b30262dd9977af301a75b6d11e91966c1ae38d745932c466b65855a0",
+      "bio": "الحساب الرسمي لتطبيق inwhatgrap",
+      "avatarUrl": "/pwa-512x512.png",
+      "role": "admin",
+      "isVerified": true,
+      "isSuspended": false,
+      "followers": [],
+      "following": [],
+      "savedPosts": [],
+      "createdAt": 1796477564747
+    }
+  ],
+  "posts": [],
+  "stories": [],
+  "conversations": [
+    {
+      "id": "conv_community_lounge",
+      "type": "group",
+      "name": "مجتمع inwhatgrap العام",
+      "description": "قروب مفتوح للأعضاء لمشاركة المنشورات والريلز والمكالمات الجماعية.",
+      "avatarUrl": "/pwa-512x512.png",
+      "creatorId": "usr_admin_sole",
+      "adminIds": [],
+      "memberIds": [
+        "usr_admin_sole"
+      ],
+      "createdAt": 1796434387122,
+      "updatedAt": 1796477564748,
+      "lastMessagePreview": "مرحباً بالجميع في القروب الموحد! جربوا المكالمات المجانية ومشاركة الريلز.",
+      "lastMessageAt": 1796469487122
+    }
+  ],
+  "messages": [],
+  "calls": [],
+  "streaks": [],
+  "challenges": [],
+  "gameScores": [],
+  "chessTournaments": [
+    {
+      "id": "ctourn_season_1",
+      "title": "بطولة المراكز الأولى للشطرنج — الموسم الأول",
+      "description": "انضم للمنافسة الرسمية واجمع النقاط عبر مباريات الشطرنج الفردي 1v1 لاعتلاء المراكز الثلاثة الأولى.",
+      "prizeFirst": "كأس المركز الأول الذهبي + 100 سناب",
+      "prizeSecond": "ميدالية المركز الثاني الفضية + 60 سناب",
+      "prizeThird": "ميدالية المركز الثالث البرونزية + 30 سناب",
+      "status": "open",
+      "participantIds": [],
+      "scoresByUser": {},
+      "creatorId": "usr_admin_sole",
+      "createdAt": 1796427187122
+    }
+  ],
+  "chessChallenges": [
+    {
+      "id": "cchl_seed_hard_ai",
+      "title": "تحدي الأستاذ الكبير ضد الذكاء الاصطناعي",
+      "description": "اهزم الذكاء الاصطناعي على المستوى الصعب في مباراة شطرنج كاملة 1v1.",
+      "kind": "ai_skill",
+      "difficulty": "hard",
+      "timeControlSec": 300,
+      "rewardPoints": 60,
+      "rewardSnaps": 15,
+      "creatorId": "usr_admin_sole",
+      "completedByUserIds": [],
+      "status": "open",
+      "createdAt": 1796441587122
+    },
+    {
+      "id": "cchl_seed_blitz",
+      "title": "تحدي الشطرنج الخاطف (3 دقائق)",
+      "description": "انتصر في مباراة شطرنج سريعة بزمن 3 دقائق ضد الذكاء أو أحد الأعضاء.",
+      "kind": "ai_skill",
+      "difficulty": "medium",
+      "timeControlSec": 180,
+      "rewardPoints": 40,
+      "rewardSnaps": 10,
+      "creatorId": "usr_admin_sole",
+      "completedByUserIds": [],
+      "status": "open",
+      "createdAt": 1796455987122
+    },
+    {
+      "id": "cchl_seed_open_1v1",
+      "title": "تحدي 1v1 مفتوح على رقعة الشطرنج",
+      "description": "تحدٍ مباشر مفتوح لكل محبي الشطرنج — اقبل التحدي وابدأ المواجهة أونلاين فوراً!",
+      "kind": "open_1v1",
+      "difficulty": "medium",
+      "timeControlSec": 300,
+      "rewardPoints": 50,
+      "rewardSnaps": 12,
+      "creatorId": "usr_admin_sole",
+      "completedByUserIds": [],
+      "status": "open",
+      "createdAt": 1796463187122
+    }
+  ],
+  "reports": [],
+  "omanNewsBulletins": [
+    {
+      "id": "omb_auto_d9815eb1-2",
+      "authorId": "usr_admin_sole",
+      "title": "إطلاق الصندوق الإسباني العُماني الثّالث بحجم استثماري يتجاوز 86.3 مليون ريال",
+      "summary": "◄العيسري: الصندوق الثالث يُمثل محطة جديدة في مسيرة الشراكة الاستثمارية بين سلطنة عُمان ومملكة إسبانيا مسقط- العمانية وقع جهاز الاستثمار العُماني وشركة \"كوفيدس\" الإسبانية على اتفاقية تأسيس الصندو",
+      "category": "economy",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399383/%D8%A5%D8%B7%D9%84%D8%A7%D9%82-%D8%A7%D9%84%D8%B5%D9%86%D8%AF%D9%88%D9%82-%D8%A7%D9%84%D8%A5%D8%B3%D8%A8%D8%A7%D9%86%D9%8A-%D8%A7%D9%84%D8%B9-%D9%85%D8%A7%D9%86%D9%8A-%D8%A7%D9%84%D8%AB-%D8%A7%D9%84%D8%AB-%D8%A8%D8%AD%D8%AC%D9%85-%D8%A7%D8%B3%D8%AA%D8%AB%D9%85%D8%A7%D8%B1%D9%8A-%D9%8A%D8%AA%D8%AC%D8%A7%D9%88%D8%B2-86-3-%D9%85%D9%84%D9%8A%D9%88%D9%86-%D8%B1%D9%8A%D8%A7%D9%84",
+      "createdAt": 1796484216900
+    },
+    {
+      "id": "omb_auto_2da22a7e-7",
+      "authorId": "usr_admin_sole",
+      "title": "زيادة مشتريات المستثمرين الأفراد مع تحسن أسعار الأسهم ببورصة مسقط",
+      "summary": "مسقط- العُمانية اتجه المستثمرون الأفراد ببورصة مسقط خلال الأسبوع الماضي إلى زيادة مشترياتهم مع تحسن أسعار الأسهم واستئناف المؤشر الرئيس صعوده بعد أسبوعين من التراجع. وأظهرت بيانات التد",
+      "category": "economy",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399397/%D8%B2%D9%8A%D8%A7%D8%AF%D8%A9-%D9%85%D8%B4%D8%AA%D8%B1%D9%8A%D8%A7%D8%AA-%D8%A7%D9%84%D9%85%D8%B3%D8%AA%D8%AB%D9%85%D8%B1%D9%8A%D9%86-%D8%A7%D9%84%D8%A3%D9%81%D8%B1%D8%A7%D8%AF-%D9%85%D8%B9-%D8%AA%D8%AD%D8%B3%D9%86-%D8%A3%D8%B3%D8%B9%D8%A7%D8%B1-%D8%A7%D9%84%D8%A3%D8%B3%D9%87%D9%85-%D8%A8%D8%A8%D9%88%D8%B1%D8%B5%D8%A9-%D9%85%D8%B3%D9%82%D8%B7",
+      "createdAt": 1796484217300
+    },
+    {
+      "id": "omb_auto_8c3a7418-2",
+      "authorId": "usr_admin_sole",
+      "title": "1000 متطوع ومتطوعة يستفيدون من \"إسناد 2026\" بجميع المحافظات",
+      "summary": "مسقط- الرؤية ضمن الاحتفال باليوم العالمي للتطوع، الذي يصادف الخامس من ديسمبر من كل عام احتفت وزارة الثقافة والرياضة والشباب، ممثلة في المديرية العامة للشباب - دائرة المبادر",
+      "category": "sports",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399398/1000-%D9%85%D8%AA%D8%B7%D9%88%D8%B9-%D9%88%D9%85%D8%AA%D8%B7%D9%88%D8%B9%D8%A9-%D9%8A%D8%B3%D8%AA%D9%81%D9%8A%D8%AF%D9%88%D9%86-%D9%85%D9%86-%D8%A5%D8%B3%D9%86%D8%A7%D8%AF-2026-%D8%A8%D8%AC%D9%85%D9%8A%D8%B9-%D8%A7%D9%84%D9%85%D8%AD%D8%A7%D9%81%D8%B8%D8%A7%D8%AA",
+      "createdAt": 1796484217700
+    },
+    {
+      "id": "omb_auto_f200e757-0",
+      "authorId": "usr_admin_sole",
+      "title": "إحياء \"اليوم القرآني الثاني\" لمركز صلالة القرآني",
+      "summary": "صلالة- الرؤية أُقيمت بجامع السلطان قابوس بولاية صلالة فعالية اليوم القرآني (الثاني)؛ لسرد القرآن الكريم عن ظهر قلب، وتلاوته، التي نظّمها مركز صلالة القرآني، التابع للجمعية العُمانية",
+      "category": "political",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399400/%D8%A5%D8%AD%D9%8A%D8%A7%D8%A1-%D8%A7%D9%84%D9%8A%D9%88%D9%85-%D8%A7%D9%84%D9%82%D8%B1%D8%A2%D9%86%D9%8A-%D8%A7%D9%84%D8%AB%D8%A7%D9%86%D9%8A-%D9%84%D9%85%D8%B1%D9%83%D8%B2-%D8%B5%D9%84%D8%A7%D9%84%D8%A9-%D8%A7%D9%84%D9%82%D8%B1%D8%A2%D9%86%D9%8A",
+      "createdAt": 1796484218100
+    },
+    {
+      "id": "omb_auto_18705d27-c",
+      "authorId": "usr_admin_sole",
+      "title": "كلية الشرق الأوسط تحتفل بـ\"يوم التخرج السنوي\" 2026",
+      "summary": "مسقط- الرؤية احتفلت كلية الشرق الأوسط بيوم التخرج السنوي لدفعة عام 2026، وذلك تحت رعاية سعادة الدكتور بدر بن حمود الخروصي، وكيل وزارة التعليم للتعليم. وشهد الحفل تكريم كوكبة من خريجيها",
+      "category": "social",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399401/%D9%83%D9%84%D9%8A%D8%A9-%D8%A7%D9%84%D8%B4%D8%B1%D9%82-%D8%A7%D9%84%D8%A3%D9%88%D8%B3%D8%B7-%D8%AA%D8%AD%D8%AA%D9%81%D9%84-%D8%A8%D9%80-%D9%8A%D9%88%D9%85-%D8%A7%D9%84%D8%AA%D8%AE%D8%B1%D8%AC-%D8%A7%D9%84%D8%B3%D9%86%D9%88%D9%8A-2026",
+      "createdAt": 1796484218500
+    },
+    {
+      "id": "omb_auto_b1ac105a-1",
+      "authorId": "usr_admin_sole",
+      "title": "مختصون لـ\"الرؤية\": تعزيز الاستثمار في المحافظات يتطلب توظيف المزايا النسبية ومشاركة كل الأطراف في رسم التوجهات",
+      "summary": "◄ الخروصي: 2.2 مليار ريال قيمة الفرص الاستثمارية المطروحة في المحافظات خلال عامين ◄ إتاحة 62 فرصة استثمارية عبر \"استثمر في عمان\" بـ8 قطاعات اقتصادية ◄ التركيز على توطين التقن",
+      "category": "economy",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399403/%D9%85%D8%AE%D8%AA%D8%B5%D9%88%D9%86-%D9%84%D9%80-%D8%A7%D9%84%D8%B1%D8%A4%D9%8A%D8%A9-%D8%AA%D8%B9%D8%B2%D9%8A%D8%B2-%D8%A7%D9%84%D8%A7%D8%B3%D8%AA%D8%AB%D9%85%D8%A7%D8%B1-%D9%81%D9%8A-%D8%A7%D9%84%D9%85%D8%AD%D8%A7%D9%81%D8%B8%D8%A7%D8%AA-%D9%8A%D8%AA%D8%B7%D9%84%D8%A8-%D8%AA%D9%88%D8%B8%D9%8A%D9%81-%D8%A7%D9%84%D9%85%D8%B2%D8%A7%D9%8A%D8%A7-%D8%A7%D9%84%D9%86%D8%B3%D8%A8%D9%8A%D8%A9-%D9%88%D9%85%D8%B4%D8%A7%D8%B1%D9%83%D8%A9-%D9%83%D9%84-%D8%A7%D9%84%D8%A3%D8%B7%D8%B1%D8%A7%D9%81-%D9%81%D9%8A-%D8%B1%D8%B3%D9%85-%D8%A7%D9%84%D8%AA%D9%88%D8%AC%D9%87%D8%A7%D8%AA",
+      "createdAt": 1796484218900
+    },
+    {
+      "id": "omb_auto_7a6d1147-3",
+      "authorId": "usr_admin_sole",
+      "title": "3 مشاريع ابتكارية توظف الذكاء الاصطناعي لمواجهة تحديات قطاع المياه",
+      "summary": "مسقط- الرؤية تنوعت أفكار المشاريع الثلاثة الفائزة في هاكاثون الذكاء الاصطناعي، الذي نظمته نماء لخدمات المياه بالتعاون مع جامعة السلطان قابوس، ممثلة بمركز الابتكار ونقل التكنولوج",
+      "category": "political",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399404/3-%D9%85%D8%B4%D8%A7%D8%B1%D9%8A%D8%B9-%D8%A7%D8%A8%D8%AA%D9%83%D8%A7%D8%B1%D9%8A%D8%A9-%D8%AA%D9%88%D8%B8%D9%81-%D8%A7%D9%84%D8%B0%D9%83%D8%A7%D8%A1-%D8%A7%D9%84%D8%A7%D8%B5%D8%B7%D9%86%D8%A7%D8%B9%D9%8A-%D9%84%D9%85%D9%88%D8%A7%D8%AC%D9%87%D8%A9-%D8%AA%D8%AD%D8%AF%D9%8A%D8%A7%D8%AA-%D9%82%D8%B7%D8%A7%D8%B9-%D8%A7%D9%84%D9%85%D9%8A%D8%A7%D9%87",
+      "createdAt": 1796483979729
+    },
+    {
+      "id": "omb_auto_a67bf79b-a",
+      "authorId": "usr_admin_sole",
+      "title": "7510 نشاطا اقتصاديا في \"الوادي الكبير الصناعية\".. و\"مدائن\" تواصل تطوير البنية الأساسية",
+      "summary": "مسقط- العُمانية تواصل المؤسسة العامة للمناطق الصناعية \"مدائن\" استكمال مراحل الدراسة الاستشارية لتطوير مدينة الوادي الكبير الصناعية بمسقط وإعادة تأهيل مرافق بنيتها الأساسية، من خلال ا",
+      "category": "economy",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399405/7510-%D9%86%D8%B4%D8%A7%D8%B7%D8%A7-%D8%A7%D9%82%D8%AA%D8%B5%D8%A7%D8%AF%D9%8A%D8%A7-%D9%81%D9%8A-%D8%A7%D9%84%D9%88%D8%A7%D8%AF%D9%8A-%D8%A7%D9%84%D9%83%D8%A8%D9%8A%D8%B1-%D8%A7%D9%84%D8%B5%D9%86%D8%A7%D8%B9%D9%8A%D8%A9-%D9%88-%D9%85%D8%AF%D8%A7%D8%A6%D9%86-%D8%AA%D9%88%D8%A7%D8%B5%D9%84-%D8%AA%D8%B7%D9%88%D9%8A%D8%B1-%D8%A7%D9%84%D8%A8%D9%86%D9%8A%D8%A9-%D8%A7%D9%84%D8%A3%D8%B3%D8%A7%D8%B3%D9%8A%D8%A9",
+      "createdAt": 1796483980129
+    },
+    {
+      "id": "omb_auto_7b86efc4-1",
+      "authorId": "usr_admin_sole",
+      "title": "\"ليڤا للتأمين\" تفتتح مكتب وكيل تأمين في بهلاء بقيادة رائدة أعمال عُمانية",
+      "summary": "مسقط- الرؤية افتتحت ليڤا للتأمين مكتب وكيل جديد لها في ولاية بهلاء، تأكيداً لالتزامها بتمكين رواد الأعمال العمانيين وتوسيع نطاق الوصول إلى الخدمات التأمينية من خلال مؤسسات صغيرة ومتوسطة ب",
+      "category": "social",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399406/%D9%84%D9%8A%DA%A4%D8%A7-%D9%84%D9%84%D8%AA%D8%A3%D9%85%D9%8A%D9%86-%D8%AA%D9%81%D8%AA%D8%AA%D8%AD-%D9%85%D9%83%D8%AA%D8%A8-%D9%88%D9%83%D9%8A%D9%84-%D8%AA%D8%A3%D9%85%D9%8A%D9%86-%D9%81%D9%8A-%D8%A8%D9%87%D9%84%D8%A7%D8%A1-%D8%A8%D9%82%D9%8A%D8%A7%D8%AF%D8%A9-%D8%B1%D8%A7%D8%A6%D8%AF%D8%A9-%D8%A3%D8%B9%D9%85%D8%A7%D9%84-%D8%B9-%D9%85%D8%A7%D9%86%D9%8A%D8%A9",
+      "createdAt": 1796483980529
+    },
+    {
+      "id": "omb_auto_55dbcc5c-4",
+      "authorId": "usr_admin_sole",
+      "title": "بنك مسقط يحتفي بالفرق الرياضية الأهلية الفائزة بدعم برنامج \"الملاعب الخضراء\" 2026",
+      "summary": "مسقط- الرؤية نظّم بنك مسقط- المؤسسة المالية الرائدة في سلطنة عُمان- فعالية للاحتفاء بالفرق الرياضية الأهلية الفائزة في نسخة برنامج \"الملاعب الخضراء\" لعام 2026م، والتي بلغ عددها",
+      "category": "sports",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399407/%D8%A8%D9%86%D9%83-%D9%85%D8%B3%D9%82%D8%B7-%D9%8A%D8%AD%D8%AA%D9%81%D9%8A-%D8%A8%D8%A7%D9%84%D9%81%D8%B1%D9%82-%D8%A7%D9%84%D8%B1%D9%8A%D8%A7%D8%B6%D9%8A%D8%A9-%D8%A7%D9%84%D8%A3%D9%87%D9%84%D9%8A%D8%A9-%D8%A7%D9%84%D9%81%D8%A7%D8%A6%D8%B2%D8%A9-%D8%A8%D8%AF%D8%B9%D9%85-%D8%A8%D8%B1%D9%86%D8%A7%D9%85%D8%AC-%D8%A7%D9%84%D9%85%D9%84%D8%A7%D8%B9%D8%A8-%D8%A7%D9%84%D8%AE%D8%B6%D8%B1%D8%A7%D8%A1-2026",
+      "createdAt": 1796483980929
+    },
+    {
+      "id": "omb_auto_115b93e7-b",
+      "authorId": "usr_admin_sole",
+      "title": "فوز \"مزن\" بجائزة \"التميز في التمويل الإسلامي\" للمؤسسات الصغيرة والمتوسطة",
+      "summary": "مسقط- الرؤية حصلت مزن للصيرفة الإسلامية من البنك الوطني العُماني على جائزة \"التميز في التمويل الإسلامي للمؤسسات الصغيرة والمتوسطة في عُمان لعام 2026\"، ضمن الدورة الثانية عشرة لجوائز الخدم",
+      "category": "sports",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399408/%D9%81%D9%88%D8%B2-%D9%85%D8%B2%D9%86-%D8%A8%D8%AC%D8%A7%D8%A6%D8%B2%D8%A9-%D8%A7%D9%84%D8%AA%D9%85%D9%8A%D8%B2-%D9%81%D9%8A-%D8%A7%D9%84%D8%AA%D9%85%D9%88%D9%8A%D9%84-%D8%A7%D9%84%D8%A5%D8%B3%D9%84%D8%A7%D9%85%D9%8A-%D9%84%D9%84%D9%85%D8%A4%D8%B3%D8%B3%D8%A7%D8%AA-%D8%A7%D9%84%D8%B5%D8%BA%D9%8A%D8%B1%D8%A9-%D9%88%D8%A7%D9%84%D9%85%D8%AA%D9%88%D8%B3%D8%B7%D8%A9",
+      "createdAt": 1796483981329
+    },
+    {
+      "id": "omb_auto_950e0e7b-4",
+      "authorId": "usr_admin_sole",
+      "title": "تكريم المشاركين في مسابقة سمد الشأن للقرآن الكريم بالمضيبي",
+      "summary": "المضيبي- العُمانية كرّمت المدرسة القرآنية الوقفية بنيابة سمد الشأن في ولاية المضيبي بمحافظة شمال الشرقية، اليوم، 262 مشاركًا ومشاركة من الفائزين بالمراكز الأولى والمراكز التشجيعية في",
+      "category": "social",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399410/%D8%AA%D9%83%D8%B1%D9%8A%D9%85-%D8%A7%D9%84%D9%85%D8%B4%D8%A7%D8%B1%D9%83%D9%8A%D9%86-%D9%81%D9%8A-%D9%85%D8%B3%D8%A7%D8%A8%D9%82%D8%A9-%D8%B3%D9%85%D8%AF-%D8%A7%D9%84%D8%B4%D8%A3%D9%86-%D9%84%D9%84%D9%82%D8%B1%D8%A2%D9%86-%D8%A7%D9%84%D9%83%D8%B1%D9%8A%D9%85-%D8%A8%D8%A7%D9%84%D9%85%D8%B6%D9%8A%D8%A8%D9%8A",
+      "createdAt": 1796483981729
+    },
+    {
+      "id": "omb_auto_398836cf-0",
+      "authorId": "usr_admin_sole",
+      "title": "الرحبي يقدم أوراق اعتماده للرئيس الأنجولي",
+      "summary": "لواندا- العُمانية استقبل فخامة الرئيس جواو مانويل لورينسو، رئيس جمهورية أنجولا، سعادة السفير عبدالله بن ناصر الرحبي، لتقديم أوراق اعتماده سفيرًا فوق العادة ومفوضًا غير مُقيم لسلطنة عُمان لدى ج",
+      "category": "political",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399355/%D8%A7%D9%84%D8%B1%D8%AD%D8%A8%D9%8A-%D9%8A%D9%82%D8%AF%D9%85-%D8%A3%D9%88%D8%B1%D8%A7%D9%82-%D8%A7%D8%B9%D8%AA%D9%85%D8%A7%D8%AF%D9%87-%D9%84%D9%84%D8%B1%D8%A6%D9%8A%D8%B3-%D8%A7%D9%84%D8%A3%D9%86%D8%AC%D9%88%D9%84%D9%8A",
+      "createdAt": 1796477648485
+    },
+    {
+      "id": "omb_auto_c69af2ff-1",
+      "authorId": "usr_admin_sole",
+      "title": "سفارتنا في واشنطن تحتفل باليوم الوطني المجيد.. ومسؤولون أمريكيون يشيدون بالعلاقات الثنائية",
+      "summary": "واشنطن- العُمانية أقامت سفارة سلطنة عُمان لدى الولايات المتحدة الأمريكية حفل استقبال بمناسبة اليوم الوطني العُماني المجيد، وذلك تحت رعاية معالي كريس رايت، وزير الطاقة الأمريكي. وأشاد معالي",
+      "category": "political",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399356/%D8%B3%D9%81%D8%A7%D8%B1%D8%AA%D9%86%D8%A7-%D9%81%D9%8A-%D9%88%D8%A7%D8%B4%D9%86%D8%B7%D9%86-%D8%AA%D8%AD%D8%AA%D9%81%D9%84-%D8%A8%D8%A7%D9%84%D9%8A%D9%88%D9%85-%D8%A7%D9%84%D9%88%D8%B7%D9%86%D9%8A-%D8%A7%D9%84%D9%85%D8%AC%D9%8A%D8%AF-%D9%88%D9%85%D8%B3%D8%A4%D9%88%D9%84%D9%88%D9%86-%D8%A3%D9%85%D8%B1%D9%8A%D9%83%D9%8A%D9%88%D9%86-%D9%8A%D8%B4%D9%8A%D8%AF%D9%88%D9%86-%D8%A8%D8%A7%D9%84%D8%B9%D9%84%D8%A7%D9%82%D8%A7%D8%AA-%D8%A7%D9%84%D8%AB%D9%86%D8%A7%D8%A6%D9%8A%D8%A9",
+      "createdAt": 1796477648885
+    },
+    {
+      "id": "omb_auto_d0de7a6a-9",
+      "authorId": "usr_admin_sole",
+      "title": "80 عارضًا من 15 دولة في معرض مسقط الدولي للذهب والمجوهرات",
+      "summary": "◄ 800 منشأة تجزئة و5 آلاف عامل في قطاع الذهب بسلطنة عُمان مسقط- الرؤية رعت سعادة زهراء بنت محمد رضا اللواتي، نائبة رئيس جهاز الرقابة المالية والإدارية للدولة للرقابة على الهيئات والاست",
+      "category": "economy",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399357/80-%D8%B9%D8%A7%D8%B1%D8%B6-%D8%A7-%D9%85%D9%86-15-%D8%AF%D9%88%D9%84%D8%A9-%D9%81%D9%8A-%D9%85%D8%B9%D8%B1%D8%B6-%D9%85%D8%B3%D9%82%D8%B7-%D8%A7%D9%84%D8%AF%D9%88%D9%84%D9%8A-%D9%84%D9%84%D8%B0%D9%87%D8%A8-%D9%88%D8%A7%D9%84%D9%85%D8%AC%D9%88%D9%87%D8%B1%D8%A7%D8%AA",
+      "createdAt": 1796477649285
+    },
+    {
+      "id": "omb_auto_d2b727f8-2",
+      "authorId": "usr_admin_sole",
+      "title": "الحضور الأول لها في عُمان.. \"فنادق أزيموت\" تبدأ عملياتها التشغيلية في مسندم",
+      "summary": "خصب- الرؤية ضمن محفظة آصال العالمية للاستثمار، وهي مشاريع مشتركة بين مجموعة عمران وجهاز قطر للاستثمار تبدأ فنادق أزيموت في محافظة مسندم، عملياتها في سلطنة عُمان بتولّيها إدارة وتشغيل فندق أزيم",
+      "category": "economy",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399358/%D8%A7%D9%84%D8%AD%D8%B6%D9%88%D8%B1-%D8%A7%D9%84%D8%A3%D9%88%D9%84-%D9%84%D9%87%D8%A7-%D9%81%D9%8A-%D8%B9-%D9%85%D8%A7%D9%86-%D9%81%D9%86%D8%A7%D8%AF%D9%82-%D8%A3%D8%B2%D9%8A%D9%85%D9%88%D8%AA-%D8%AA%D8%A8%D8%AF%D8%A3-%D8%B9%D9%85%D9%84%D9%8A%D8%A7%D8%AA%D9%87%D8%A7-%D8%A7%D9%84%D8%AA%D8%B4%D8%BA%D9%8A%D9%84%D9%8A%D8%A9-%D9%81%D9%8A-%D9%85%D8%B3%D9%86%D8%AF%D9%85",
+      "createdAt": 1796477548036
+    },
+    {
+      "id": "omb_auto_0a115778-4",
+      "authorId": "usr_admin_sole",
+      "title": "وزيرُ الخارجية ونظيره المصري يبحثان مُستجدّات الأوضاع الإقليميّة",
+      "summary": "مسقط- العمانية استقبل معالي السيد بدر بن حمد البوسعيدي وزير الخارجية، مساء اليوم بمسقط، معالي الدّكتور بدر عبد العاطي وزير الخارجيّة والتعاون الدولي والمصريين بالخارج بجُمهورية مصر العربي",
+      "category": "political",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399359/%D9%88%D8%B2%D9%8A%D8%B1-%D8%A7%D9%84%D8%AE%D8%A7%D8%B1%D8%AC%D9%8A%D8%A9-%D9%88%D9%86%D8%B8%D9%8A%D8%B1%D9%87-%D8%A7%D9%84%D9%85%D8%B5%D8%B1%D9%8A-%D9%8A%D8%A8%D8%AD%D8%AB%D8%A7%D9%86-%D9%85-%D8%B3%D8%AA%D8%AC%D8%AF-%D8%A7%D8%AA-%D8%A7%D9%84%D8%A3%D9%88%D8%B6%D8%A7%D8%B9-%D8%A7%D9%84%D8%A5%D9%82%D9%84%D9%8A%D9%85%D9%8A-%D8%A9",
+      "createdAt": 1796477548436
+    },
+    {
+      "id": "omb_auto_3e137d13-c",
+      "authorId": "usr_admin_sole",
+      "title": "أمطار متفرقة على جبال الحجر وسواحل بحر عمان وبحر العرب",
+      "summary": "مسقط - الرؤية توقعت هيئة الطيران المدني أن يكون الطقس اليوم الجمعة صحوًا إلى غائم جزئيًا على معظم محافظات سلطنة عمان، مع تدفق السحب وفرص لهطول أمطار متفرقة على أجزاء من جبال الحجر والمناطق الساحلية",
+      "category": "economy",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399364/%D8%A3%D9%85%D8%B7%D8%A7%D8%B1-%D9%85%D8%AA%D9%81%D8%B1%D9%82%D8%A9-%D8%B9%D9%84%D9%89-%D8%AC%D8%A8%D8%A7%D9%84-%D8%A7%D9%84%D8%AD%D8%AC%D8%B1-%D9%88%D8%B3%D9%88%D8%A7%D8%AD%D9%84-%D8%A8%D8%AD%D8%B1-%D8%B9%D9%85%D8%A7%D9%86-%D9%88%D8%A8%D8%AD%D8%B1-%D8%A7%D9%84%D8%B9%D8%B1%D8%A8",
+      "createdAt": 1796477548836
+    },
+    {
+      "id": "omb_auto_67389bf1-b",
+      "authorId": "usr_admin_sole",
+      "title": "اليونسكو تعلن فتح باب الترشح للدورة الأولى من جائزة السلطان هيثم لصون التراث الثقافي غير المادي",
+      "summary": "مسقط - العمانية أعلنت مُنظّمة اليونسكو عن فتح باب الترشّح للدّورة الأولى من جائزة اليونسكو ــ السُّلطان #هيثم لصون التراث الثقافي غير المادي في مايو 2027 خلال أعمال الدورة الـ21 للجنة الحكومية الدو",
+      "category": "political",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399365/%D8%A7%D9%84%D9%8A%D9%88%D9%86%D8%B3%D9%83%D9%88-%D8%AA%D8%B9%D9%84%D9%86-%D9%81%D8%AA%D8%AD-%D8%A8%D8%A7%D8%A8-%D8%A7%D9%84%D8%AA%D8%B1%D8%B4%D8%AD-%D9%84%D9%84%D8%AF%D9%88%D8%B1%D8%A9-%D8%A7%D9%84%D8%A3%D9%88%D9%84%D9%89-%D9%85%D9%86-%D8%AC%D8%A7%D8%A6%D8%B2%D8%A9-%D8%A7%D9%84%D8%B3%D9%84%D8%B7%D8%A7%D9%86-%D9%87%D9%8A%D8%AB%D9%85-%D9%84%D8%B5%D9%88%D9%86-%D8%A7%D9%84%D8%AA%D8%B1%D8%A7%D8%AB-%D8%A7%D9%84%D8%AB%D9%82%D8%A7%D9%81%D9%8A-%D8%BA%D9%8A%D8%B1-%D8%A7%D9%84%D9%85%D8%A7%D8%AF%D9%8A",
+      "createdAt": 1796477549236
+    },
+    {
+      "id": "omb_auto_bc28186c-5",
+      "authorId": "usr_admin_sole",
+      "title": "الرئيس السنغافوري يزور السلطنة.. الأحد",
+      "summary": "مسقط - العمانية يقوم فخامةُ رئيس جمهورية سنغافورة بزيارة \"دولةٍ\" إلى سلطنة عُمان ابتداءً من يوم الأحد القادم، سيتم خلالها بحث عددٍ من الموضوعات في إطار تعزيز وترسيخ العلاقات الثنائية التي تربط ا",
+      "category": "social",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399367/%D8%A7%D9%84%D8%B1%D8%A6%D9%8A%D8%B3-%D8%A7%D9%84%D8%B3%D9%86%D8%BA%D8%A7%D9%81%D9%88%D8%B1%D9%8A-%D9%8A%D8%B2%D9%88%D8%B1-%D8%A7%D9%84%D8%B3%D9%84%D8%B7%D9%86%D8%A9-%D8%A7%D9%84%D8%A3%D8%AD%D8%AF",
+      "createdAt": 1796477549636
+    },
+    {
+      "id": "omb_auto_d1ccf5eb-b",
+      "authorId": "usr_admin_sole",
+      "title": "\"فيتش\" تعدل نظرتها المستقبلية لسلطنة عُمان إلى إيجابية",
+      "summary": "مسقط - العمانية عدلت وكالة فيتش نظرتها المستقبلية لسلطنة #عُمان إلى إيجابية وتؤكد التصنيف الائتماني عند مستوى الجدارة الاستثمارية \"BBB-\".",
+      "category": "economy",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399368/%D9%81%D9%8A%D8%AA%D8%B4-%D8%AA%D8%B9%D8%AF%D9%84-%D9%86%D8%B8%D8%B1%D8%AA%D9%87%D8%A7-%D8%A7%D9%84%D9%85%D8%B3%D8%AA%D9%82%D8%A8%D9%84%D9%8A%D8%A9-%D9%84%D8%B3%D9%84%D8%B7%D9%86%D8%A9-%D8%B9-%D9%85%D8%A7%D9%86-%D8%A5%D9%84%D9%89-%D8%A5%D9%8A%D8%AC%D8%A7%D8%A8%D9%8A%D8%A9",
+      "createdAt": 1796477550036
+    },
+    {
+      "id": "omb_auto_1d8496a0-0",
+      "authorId": "usr_admin_sole",
+      "title": "حِسّ اللسان العربيّ وعراقة اللهجة العُمانية (16)",
+      "summary": "\"أنطولوجيا الحِمل العضليّ وظاهرة كسر الأوائل في لسان عُمان\" الكاتب: حمد الناصري تتحرّك السليقة الشفهية المُعاصرة في سلطنة عُمان وفق طاقةٍ جسديةٍ واعيةٍ، تميل غريزياً إلى اختزال المجهود العض",
+      "category": "social",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399369/%D8%AD-%D8%B3-%D8%A7%D9%84%D9%84%D8%B3%D8%A7%D9%86-%D8%A7%D9%84%D8%B9%D8%B1%D8%A8%D9%8A-%D9%88%D8%B9%D8%B1%D8%A7%D9%82%D8%A9-%D8%A7%D9%84%D9%84%D9%87%D8%AC%D8%A9-%D8%A7%D9%84%D8%B9-%D9%85%D8%A7%D9%86%D9%8A%D8%A9-16",
+      "createdAt": 1796475497461
+    },
+    {
+      "id": "omb_auto_c237a295-2",
+      "authorId": "usr_admin_sole",
+      "title": "عُمان والإمارات.. تاريخٌ واحد ودمٌ واحد",
+      "summary": "بقلم: سالم بن سيف الصولي كل عام تتجدد الفرحة بهذه المناسبة العظيمة في الثاني من ديسمبر. لا تحتفل دولة الإمارات العربية المتحدة وحدها، بل يحتفل معها كل بيت خليجي وعربي. فاليوم الوطني ال",
+      "category": "social",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399370/%D8%B9-%D9%85%D8%A7%D9%86-%D9%88%D8%A7%D9%84%D8%A5%D9%85%D8%A7%D8%B1%D8%A7%D8%AA-%D8%AA%D8%A7%D8%B1%D9%8A%D8%AE-%D9%88%D8%A7%D8%AD%D8%AF-%D9%88%D8%AF%D9%85-%D9%88%D8%A7%D8%AD%D8%AF",
+      "createdAt": 1796475497861
+    },
+    {
+      "id": "omb_auto_bf9edd38-8",
+      "authorId": "usr_admin_sole",
+      "title": "جلالة السلطان يبعث رسالة خطية للرئيس الإيراني",
+      "summary": "طهران - العُمانية بعث حضرةُ صاحبِ الجلالةِ السُّلطان هيثم بن طارق المُعظّم - حفظهُ اللهُ ورعاهُ- رسالةً خطيّةً إلى فخامة الرّئيس الدّكتور مسعود بزشكيان، رئيس الجُمهوريّة الإسلاميّة الإيرانيّة",
+      "category": "political",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399371/%D8%AC%D9%84%D8%A7%D9%84%D8%A9-%D8%A7%D9%84%D8%B3%D9%84%D8%B7%D8%A7%D9%86-%D9%8A%D8%A8%D8%B9%D8%AB-%D8%B1%D8%B3%D8%A7%D9%84%D8%A9-%D8%AE%D8%B7%D9%8A%D8%A9-%D9%84%D9%84%D8%B1%D8%A6%D9%8A%D8%B3-%D8%A7%D9%84%D8%A5%D9%8A%D8%B1%D8%A7%D9%86%D9%8A",
+      "createdAt": 1796475498261
+    },
+    {
+      "id": "omb_auto_ea1ab9e3-7",
+      "authorId": "usr_admin_sole",
+      "title": "وزيرُ الخارجيّة ونظيره الإيراني يبحثان بطهران إيجاد أرضية مشتركة لمعالجة القضايا الإقليمية العالقة",
+      "summary": "طهران- العُمانية التقى معالي السّيد بدر بن حمد البوسعيدي وزيرُ الخارجية مساء اليوم بمعالي الدّكتور سيد عباس عراقجي وزير خارجية الجمهورية الإسلامية الإيرانية، في العاصمة الإيرانية طهران.",
+      "category": "political",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399373/%D9%88%D8%B2%D9%8A%D8%B1-%D8%A7%D9%84%D8%AE%D8%A7%D8%B1%D8%AC%D9%8A-%D8%A9-%D9%88%D9%86%D8%B8%D9%8A%D8%B1%D9%87-%D8%A7%D9%84%D8%A5%D9%8A%D8%B1%D8%A7%D9%86%D9%8A-%D9%8A%D8%A8%D8%AD%D8%AB%D8%A7%D9%86-%D8%A8%D8%B7%D9%87%D8%B1%D8%A7%D9%86-%D8%A5%D9%8A%D8%AC%D8%A7%D8%AF-%D8%A3%D8%B1%D8%B6%D9%8A%D8%A9-%D9%85%D8%B4%D8%AA%D8%B1%D9%83%D8%A9-%D9%84%D9%85%D8%B9%D8%A7%D9%84%D8%AC%D8%A9-%D8%A7%D9%84%D9%82%D8%B6%D8%A7%D9%8A%D8%A7-%D8%A7%D9%84%D8%A5%D9%82%D9%84%D9%8A%D9%85%D9%8A%D8%A9-%D8%A7%D9%84%D8%B9%D8%A7%D9%84%D9%82%D8%A9",
+      "createdAt": 1796475498661
+    },
+    {
+      "id": "omb_auto_01e9e712-5",
+      "authorId": "usr_admin_sole",
+      "title": "5 أندية إلى ربع نهائي دوري تحت 17 سنة.. وصحم يلحق بنزوى في الصدارة",
+      "summary": "الرؤية – أحمد السلماني- سالم المحروقي حسمت أندية البشائر والاتحاد ونزوى وصحم والمصنعة تأهلها إلى ربع نهائي دوري تحت 17 سنة لكرة القدم، مع ختام الجولة الخامسة من المرحلة الثانية، التي أقيمت الج",
+      "category": "sports",
+      "sourceName": "جريدة الرؤية العُمانية",
+      "sourceUrl": "https://alroya.om/post/399374/5-%D8%A3%D9%86%D8%AF%D9%8A%D8%A9-%D8%A5%D9%84%D9%89-%D8%B1%D8%A8%D8%B9-%D9%86%D9%87%D8%A7%D8%A6%D9%8A-%D8%AF%D9%88%D8%B1%D9%8A-%D8%AA%D8%AD%D8%AA-17-%D8%B3%D9%86%D8%A9-%D9%88%D8%B5%D8%AD%D9%85-%D9%8A%D9%84%D8%AD%D9%82-%D8%A8%D9%86%D8%B2%D9%88%D9%89-%D9%81%D9%8A-%D8%A7%D9%84%D8%B5%D8%AF%D8%A7%D8%B1%D8%A9",
+      "createdAt": 1796475499061
+    },
+    {
+      "id": "omb_auto_67bcb8a1-0",
+      "authorId": "usr_admin_sole",
+      "title": "موعد العيد الوطني العماني 2026 ومدة الإجازة وأفضل الفنادق ووجهات السفر للاحتفال!",
+      "summary": "موعد العيد الوطني العماني 2026 ومدة الإجازة وأفضل الفنادق ووجهات السفر للاحتفال! &nbsp;&nbsp; Wego",
+      "category": "holidays",
+      "sourceName": "Wego",
+      "sourceUrl": "https://news.google.com/rss/articles/CBMiwwJBVV95cUxNZkt6ekJpMVdUc0hDa0JnUWNIUEZKLXUtdzJtaTFFTEE4ZmV3bnJmdzVzVHJYNW9KbWZnV2FHcHNISlQ5UnBucTRnM1ZiMHpnVlotXzZkZ0pnXzNKSDhJX1I1WmJZa3drYnBqaUs0RHZfVkk4b3B3M3hQZzUxOGVOd2VZcEtmMzZRYmtzWkZaTmhBeWZDcVkwQ1pUVF9qWUd2SnFSenVKMzhTYnMtbkpMYWR6b09QYzQyRm1oaFpQQWpUbGNoS2JGaEJRLTdJNk9rcFFCdnZ6ekRaOWtTQmZYNDVlR19yVWRJTk4zZVhyMG4zeHc4WHNsdXVLUXJHQVV6ZDNXRTVLdlNXS2ZvdE9FMHk0TnJpelJRMWttX25jeURGd2psY3I3WGExTzRJZnQ3Q3FOYkRFdXdwREFHYWNRMXBocw?oc=5",
+      "createdAt": 1796475499461
+    },
+    {
+      "id": "omb_auto_72e19e91-7",
+      "authorId": "usr_admin_sole",
+      "title": "الإجازات الرسمية في سلطنة عمان 2026: المواعيد المعلنة وإجازة اليوم الوطني",
+      "summary": "الإجازات الرسمية في سلطنة عمان 2026: المواعيد المعلنة وإجازة اليوم الوطني &nbsp;&nbsp; Wego",
+      "category": "holidays",
+      "sourceName": "Wego",
+      "sourceUrl": "https://news.google.com/rss/articles/CBMi-AFBVV95cUxQN2N4STEtMUJMY09qTlBMLXh3TE1zSVVfNEdXWjFvSHNuS1FQWlR0VmxldUZnRnBrbkFyYmVBRF90Q2s1TmU5bUNTdEFEX3Vvd0pIV0tLWlUxS3RiVG5QZFVLTUxUbXJBbFRnNDdVNFVhSUJrcVg0NFYwS29KbEhUd0dsMTFwYlZ1cjY3SjJqbjJqTnE3V3FhSGVXQXJGS1g3ODV3MkRlWmxOUGtvUnZIRUJUVXI2QVpRNTVuLUdKcDdNUlhxM1A1ckU4S2tXekJKWWQwTkhXZV9yWjRQdFdLblpycEprd2ZrcmlncnBWOWIyMjNCRGhvQQ?oc=5",
+      "createdAt": 1796475293329
+    },
+    {
+      "id": "omb_auto_54a1ef53-0",
+      "authorId": "usr_admin_sole",
+      "title": "إجازة اليوم الوطني في سلطنة عُمان 2026.. موعد العطلة وعودة الدوام للموظفين والطلاب",
+      "summary": "إجازة اليوم الوطني في سلطنة عُمان 2026.. موعد العطلة وعودة الدوام للموظفين والطلاب &nbsp;&nbsp; nedaelwatan.com",
+      "category": "holidays",
+      "sourceName": "nedaelwatan.com",
+      "sourceUrl": "https://news.google.com/rss/articles/CBMijwFBVV95cUxNUzE1Nm9sTDF1YXlXcDRJZWlEVzJxVXFkQ3NHc0Rnd1VtLTFSc2FqSWtaNGtiS1hNUVhZQ2JaSjlDMG8zWnlyc3JjVmJIaHQ1cWJGWGtYUUlsY1RJYlhWU1RkUzg1R0IzM0xCSUpSRk9OLTBlWVFVaFN5YV9fYzN4S2IyX0ZseHJUdVdUZE8yWQ?oc=5",
+      "createdAt": 1796475293729
+    },
+    {
+      "id": "omb_auto_12aad1b6-7",
+      "authorId": "usr_admin_sole",
+      "title": "ما التعويض الذي يستحقه العامل عند العمل بالإجازات الرسمية؟ - الشبيبة | آخر أخبار سلطنة عمان المحلية وأخبار العالم",
+      "summary": "ما التعويض الذي يستحقه العامل عند العمل بالإجازات الرسمية؟ - الشبيبة | آخر أخبار سلطنة عمان المحلية وأخبار العالم &nbsp;&nbsp; Shabiba",
+      "category": "holidays",
+      "sourceName": "Shabiba",
+      "sourceUrl": "https://news.google.com/rss/articles/CBMi3gNBVV95cUxQTEU4dy1xRms3Vm1Ga3FXMDdIUF9Camt5ZUJESy1nZWp5OVI1U09JTGsxcHJ3UXN1dU9qM1NrdnpIa3FleWhXREVFQUFVei1NOFlYSVFJeV92VXhRRUJ5cWpGVGZFRzVjUjYwRXoyaVZJZm1OOTJsSnNUekNjMlpsbUhkb3Q0VEFLbmM3UzBMZGdyR1VHSnBLTzJHVGJQMDhfUWZPTUhtWEprb25VS3A1RnRZMzJ1WUk0aGM0Ml9ZVnpfREk0cVNTUEpEWU1yLXNoc29EVkRUWUNLYTZIOTVLWHZ3algzVlVBV1BpSW1oN3BxV2hUV1g5TTFPTE11X1hsQm1LZ0JscEFCNDVtcFVPSURXR2dxZ1lXSUFJUkN3RmI0VWFRdWVsMEVwRmNfeDdGZlFpU1hUOHQzUmhZVmhtY1o2VHlVaFBsSkVrUGFWZ2p2b21ZclAwWnlyUEM4VmxmVlA0dGlzZDJpNFdmSktsbVdjMXdIcEdMQ0taTGlncTU4d0tDVmFUVHg3MGxrc3NrQjJSQ3ZZc0lNNTVqMmVYTWRRUkpLNFozc2JoWFFvWHNfTk1jVldvLXpnd0pScVFOZDJRd05TMm1MMjNhcUtkVmVzQXp2ZTBSYTJSQ1Fn?oc=5",
+      "createdAt": 1796475294129
+    }
+  ]
+}

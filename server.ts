@@ -3,10 +3,17 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GoogleGenAI, Type } from '@google/genai';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
+import type { BoardGameKind, ChessClientState, GameDifficulty } from './src/types.ts';
+import {
+  applyChessMove,
+  chooseBestChessMove,
+  createInitialChessState,
+} from './src/games/chessEngine.ts';
 
 dotenv.config();
 
@@ -23,6 +30,41 @@ fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
+interface StoredStreak {
+  id: string;
+  userIds: [string, string];
+  count: number;
+  lastSnapAtByUser: Record<string, number>;
+  lastStreakDay: string | null;
+  updatedAt: number;
+}
+
+interface StoredChallengeEntry {
+  id: string;
+  authorId: string;
+  caption: string;
+  mediaUrl?: string;
+  mediaType: 'text' | 'image' | 'video';
+  likes: string[];
+  createdAt: number;
+}
+
+interface StoredChallenge {
+  id: string;
+  creatorId: string;
+  title: string;
+  description: string;
+  prize: string;
+  mediaRequirement: 'any' | 'image' | 'video' | 'text';
+  status: 'open' | 'completed';
+  winnerEntryId?: string;
+  winnerUserId?: string;
+  winnerNote?: string;
+  decidedAt?: number;
+  entries: StoredChallengeEntry[];
+  createdAt: number;
+}
+
 interface StoredUser {
   id: string;
   username: string;
@@ -37,6 +79,8 @@ interface StoredUser {
   followers: string[];
   following: string[];
   savedPosts: string[];
+  blockedUsers?: string[];
+  snapCount?: number;
   createdAt: number;
   isShowcase?: boolean;
 }
@@ -115,6 +159,94 @@ interface StoredCall {
   durationSec?: number;
 }
 
+export type StoredAnyLeaderboardKey = 'chess';
+
+export interface StoredGameScore {
+  userId: string;
+  totalPoints: number;
+  totalWins: number;
+  chessWins: number;
+  winStreak: number;
+  updatedAt: number;
+}
+
+interface StoredChessTournamentWinner {
+  rank: 1 | 2 | 3;
+  userId: string;
+  points: number;
+  rewardLabel: string;
+}
+
+interface StoredChessTournament {
+  id: string;
+  title: string;
+  description: string;
+  prizeFirst: string;
+  prizeSecond: string;
+  prizeThird: string;
+  status: 'open' | 'completed';
+  participantIds: string[];
+  scoresByUser: Record<string, number>;
+  winners?: StoredChessTournamentWinner[];
+  creatorId: string;
+  createdAt: number;
+  completedAt?: number;
+}
+
+interface StoredChessChallenge {
+  id: string;
+  title: string;
+  description: string;
+  kind: 'open_1v1' | 'ai_skill';
+  difficulty: GameDifficulty;
+  timeControlSec: number;
+  rewardPoints: number;
+  rewardSnaps: number;
+  creatorId: string;
+  acceptedByUserId?: string;
+  completedByUserIds: string[];
+  roomId?: string;
+  roomCode?: string;
+  status: 'open' | 'active' | 'completed';
+  winnerUserId?: string;
+  createdAt: number;
+}
+
+interface StoredModerationReport {
+  id: string;
+  reporterId: string;
+  targetUserId: string;
+  kind: 'report' | 'block';
+  reason: string;
+  contextType: 'user' | 'post' | 'chat';
+  contextId?: string;
+  conversationId?: string;
+  status: 'pending' | 'resolved' | 'dismissed';
+  adminAction?: 'suspended' | 'deleted' | 'dismissed' | 'note';
+  adminNote?: string;
+  createdAt: number;
+  resolvedAt?: number;
+}
+
+type StoredOmanNewsCategory =
+  | 'holidays'
+  | 'economy'
+  | 'social'
+  | 'cultural'
+  | 'political'
+  | 'sports';
+
+interface StoredOmanBulletin {
+  id: string;
+  authorId: string;
+  title: string;
+  summary: string;
+  category: StoredOmanNewsCategory;
+  sourceName: string;
+  sourceUrl?: string;
+  createdAt: number;
+}
+
 interface DatabaseSchema {
   users: StoredUser[];
   posts: StoredPost[];
@@ -122,152 +254,25 @@ interface DatabaseSchema {
   conversations: StoredConversation[];
   messages: StoredMessage[];
   calls: StoredCall[];
+  streaks: StoredStreak[];
+  challenges: StoredChallenge[];
+  gameScores: StoredGameScore[];
+  chessTournaments: StoredChessTournament[];
+  chessChallenges: StoredChessChallenge[];
+  reports: StoredModerationReport[];
+  omanNewsBulletins: StoredOmanBulletin[];
 }
+
+const REMOVED_SHOWCASE_USER_IDS = new Set([
+  'usr_noor_arch',
+  'usr_tariq_coffee',
+  'usr_layla_sky',
+  'usr_oman_news',
+]);
 
 function createInitialSeed(): DatabaseSchema {
   const now = Date.now();
   const oneHour = 3600 * 1000;
-  const users: StoredUser[] = [
-    {
-      id: 'usr_noor_arch',
-      username: 'noor.arch',
-      fullName: 'نور المعماري',
-      contact: '',
-      passwordHash: null,
-      bio: 'تصوير معماري وضوء طبيعي · يوميات بين الرياض وبيروت',
-      avatarUrl: '/src/assets/images/feed_courtyard_photo_1795889558383.jpg',
-      role: 'user',
-      isVerified: true,
-      isSuspended: false,
-      followers: ['usr_tariq_coffee', 'usr_layla_sky'],
-      following: ['usr_tariq_coffee'],
-      savedPosts: [],
-      createdAt: now - oneHour * 72,
-      isShowcase: true,
-    },
-    {
-      id: 'usr_tariq_coffee',
-      username: 'tariq.roast',
-      fullName: 'طارق للقهوة المختصة',
-      contact: '',
-      passwordHash: null,
-      bio: 'ريلز تحضير القهوة الصباحية · حبوب محمصة طازجة يومياً',
-      avatarUrl: '/src/assets/images/reel_espresso_vertical_1795889559742.jpg',
-      role: 'user',
-      isVerified: true,
-      isSuspended: false,
-      followers: ['usr_noor_arch'],
-      following: ['usr_noor_arch', 'usr_layla_sky'],
-      savedPosts: [],
-      createdAt: now - oneHour * 48,
-      isShowcase: true,
-    },
-    {
-      id: 'usr_layla_sky',
-      username: 'layla.vista',
-      fullName: 'ليلى المنصور',
-      contact: '',
-      passwordHash: null,
-      bio: 'لقطات مسائية من أعلى المدينة · تواصل فوري عبر inwhatgrap',
-      avatarUrl: '/src/assets/images/story_skyline_vertical_1795889560027.jpg',
-      role: 'user',
-      isVerified: false,
-      isSuspended: false,
-      followers: ['usr_tariq_coffee'],
-      following: ['usr_noor_arch'],
-      savedPosts: [],
-      createdAt: now - oneHour * 24,
-      isShowcase: true,
-    },
-  ];
-
-  const posts: StoredPost[] = [
-    {
-      id: 'post_courtyard_1',
-      authorId: 'usr_noor_arch',
-      kind: 'post',
-      mediaUrl: '/src/assets/images/feed_courtyard_photo_1795889558383.jpg',
-      mediaType: 'image',
-      caption: 'هدوء الفناء الحجري وقت الغروب — تناغم الظل والضوء بين الأقواس القديمة وشجرة الزيتون.',
-      location: 'الحي التراثي',
-      likes: ['usr_tariq_coffee', 'usr_layla_sky'],
-      comments: [
-        {
-          id: 'cmt_1',
-          authorId: 'usr_tariq_coffee',
-          text: 'إضاءة دافئة وتكوين رائع جداً!',
-          createdAt: now - oneHour * 4,
-        },
-      ],
-      createdAt: now - oneHour * 5,
-    },
-    {
-      id: 'reel_espresso_1',
-      authorId: 'usr_tariq_coffee',
-      kind: 'reel',
-      mediaUrl: '/src/assets/images/reel_espresso_vertical_1795889559742.jpg',
-      mediaType: 'image',
-      caption: 'صباح القهوة المختصة — استخلاص هادئ على ضوء النافذة الدافئ ☕✨',
-      location: 'محمصة الواحة',
-      likes: ['usr_noor_arch', 'usr_layla_sky'],
-      comments: [
-        {
-          id: 'cmt_2',
-          authorId: 'usr_layla_sky',
-          text: 'أجمل ريلز صباحي اليوم!',
-          createdAt: now - oneHour * 2,
-        },
-      ],
-      createdAt: now - oneHour * 3,
-    },
-    {
-      id: 'post_skyline_1',
-      authorId: 'usr_layla_sky',
-      kind: 'post',
-      mediaUrl: '/src/assets/images/story_skyline_vertical_1795889560027.jpg',
-      mediaType: 'image',
-      caption: 'الساعة الذهبية من التراس العلوي قبل أن تضيء المدينة بالكامل.',
-      location: 'برج الأفق',
-      likes: ['usr_noor_arch'],
-      comments: [],
-      createdAt: now - oneHour * 2,
-    },
-    {
-      id: 'reel_skyline_2',
-      authorId: 'usr_layla_sky',
-      kind: 'reel',
-      mediaUrl: '/src/assets/images/story_skyline_vertical_1795889560027.jpg',
-      mediaType: 'image',
-      caption: 'رحلة مسائية سريعة فوق أضواء المدينة — شاركها في قروب الأصدقاء!',
-      location: 'وسط المدينة',
-      likes: ['usr_tariq_coffee'],
-      comments: [],
-      createdAt: now - oneHour,
-    },
-  ];
-
-  const stories: StoredStory[] = [
-    {
-      id: 'story_sky_1',
-      authorId: 'usr_layla_sky',
-      mediaUrl: '/src/assets/images/story_skyline_vertical_1795889560027.jpg',
-      mediaType: 'image',
-      textOverlay: 'إطلالة الغروب المباشرة من السطح',
-      viewers: ['usr_noor_arch'],
-      createdAt: now - oneHour * 2,
-      expiresAt: now + oneHour * 22,
-    },
-    {
-      id: 'story_coffee_1',
-      authorId: 'usr_tariq_coffee',
-      mediaUrl: '/src/assets/images/reel_espresso_vertical_1795889559742.jpg',
-      mediaType: 'image',
-      textOverlay: 'تحميص دفعة الصباح الجديدة',
-      viewers: [],
-      createdAt: now - oneHour,
-      expiresAt: now + oneHour * 23,
-    },
-  ];
 
   const conversations: StoredConversation[] = [
     {
@@ -276,36 +281,287 @@ function createInitialSeed(): DatabaseSchema {
       name: 'مجتمع inwhatgrap العام',
       description: 'قروب مفتوح للأعضاء لمشاركة المنشورات والريلز والمكالمات الجماعية.',
       avatarUrl: '/pwa-512x512.png',
-      creatorId: 'usr_noor_arch',
-      adminIds: ['usr_noor_arch'],
-      memberIds: ['usr_noor_arch', 'usr_tariq_coffee', 'usr_layla_sky'],
+      creatorId: 'usr_admin_sole',
+      adminIds: ['usr_admin_sole'],
+      memberIds: [],
       createdAt: now - oneHour * 10,
       updatedAt: now - 1000 * 60 * 15,
-      lastMessagePreview: 'مرحباً بالجميع في القروب الموحد! جربوا المكالمات المجانية ومشاركة الريلز.',
+      lastMessagePreview: 'مرحباً بالجميع في القروب الموحد!',
       lastMessageAt: now - 1000 * 60 * 15,
     },
   ];
 
-  const messages: StoredMessage[] = [
-    {
-      id: 'msg_seed_1',
-      conversationId: 'conv_community_lounge',
-      senderId: 'usr_noor_arch',
-      kind: 'text',
-      text: 'مرحباً بالجميع في القروب الموحد! جربوا المكالمات المجانية ومشاركة الريلز.',
-      readBy: ['usr_noor_arch', 'usr_tariq_coffee'],
-      createdAt: now - 1000 * 60 * 15,
-    },
-  ];
+  const chessTournaments: StoredChessTournament[] = createSeedChessTournaments(now);
+  const chessChallenges: StoredChessChallenge[] = createSeedChessChallenges(now);
 
   return {
-    users,
-    posts,
-    stories,
+    users: [],
+    posts: [],
+    stories: [],
     conversations,
-    messages,
+    messages: [],
     calls: [],
+    streaks: [],
+    challenges: [],
+    gameScores: [],
+    chessTournaments,
+    chessChallenges,
+    reports: [],
+    omanNewsBulletins: [],
   };
+}
+
+function createSeedChessTournaments(now = Date.now()): StoredChessTournament[] {
+  return [
+    {
+      id: 'ctourn_season_1',
+      title: 'بطولة المراكز الأولى للشطرنج — الموسم الأول',
+      description:
+        'انضم للمنافسة الرسمية واجمع النقاط عبر مباريات الشطرنج الفردي 1v1 لاعتلاء المراكز الثلاثة الأولى.',
+      prizeFirst: 'كأس المركز الأول الذهبي + 100 سناب',
+      prizeSecond: 'ميدالية المركز الثاني الفضية + 60 سناب',
+      prizeThird: 'ميدالية المركز الثالث البرونزية + 30 سناب',
+      status: 'open',
+      participantIds: [],
+      scoresByUser: {},
+      creatorId: 'usr_admin_sole',
+      createdAt: now - 3600 * 1000 * 12,
+    },
+  ];
+}
+
+function createSeedChessChallenges(now = Date.now()): StoredChessChallenge[] {
+  return [
+    {
+      id: 'cchl_seed_hard_ai',
+      title: 'تحدي الأستاذ الكبير ضد الذكاء الاصطناعي',
+      description: 'اهزم الذكاء الاصطناعي على المستوى الصعب في مباراة شطرنج كاملة 1v1.',
+      kind: 'ai_skill',
+      difficulty: 'hard',
+      timeControlSec: 0,
+      rewardPoints: 60,
+      rewardSnaps: 15,
+      creatorId: 'usr_admin_sole',
+      completedByUserIds: [],
+      status: 'open',
+      createdAt: now - 3600 * 1000 * 8,
+    },
+    {
+      id: 'cchl_seed_blitz',
+      title: 'تحدي الشطرنج السريع (3 دقائق)',
+      description: 'انتصر في مباراة شطرنج سريعة بزمن 3 دقائق ضد الذكاء أو أحد الأعضاء.',
+      kind: 'ai_skill',
+      difficulty: 'medium',
+      timeControlSec: 180,
+      rewardPoints: 40,
+      rewardSnaps: 10,
+      creatorId: 'usr_admin_sole',
+      completedByUserIds: [],
+      status: 'open',
+      createdAt: now - 3600 * 1000 * 4,
+    },
+    {
+      id: 'cchl_seed_open_1v1',
+      title: 'تحدي 1v1 مفتوح على رقعة الشطرنج',
+      description: 'تحدٍ مباشر مفتوح لكل محبي الشطرنج — اقبل التحدي وابدأ المواجهة أونلاين فوراً!',
+      kind: 'open_1v1',
+      difficulty: 'medium',
+      timeControlSec: 0,
+      rewardPoints: 50,
+      rewardSnaps: 12,
+      creatorId: 'usr_admin_sole',
+      completedByUserIds: [],
+      status: 'open',
+      createdAt: now - 3600 * 1000 * 2,
+    },
+  ];
+}
+
+function normalizeStoredGameScore(raw: any): StoredGameScore | null {
+  if (!raw || typeof raw.userId !== 'string') return null;
+  const chessWins = typeof raw.chessWins === 'number' ? raw.chessWins : 0;
+  return {
+    userId: raw.userId,
+    totalPoints: typeof raw.totalPoints === 'number' ? raw.totalPoints : chessWins * 30,
+    totalWins: typeof raw.totalWins === 'number' ? raw.totalWins : chessWins,
+    chessWins,
+    winStreak: typeof raw.winStreak === 'number' ? raw.winStreak : 0,
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+  };
+}
+
+function sanitizeDatabaseNoShowcaseOrNewsPosts(schema: DatabaseSchema): boolean {
+  let changed = false;
+  const removedIds = new Set<string>(REMOVED_SHOWCASE_USER_IDS);
+
+  for (const u of schema.users) {
+    if (u.isShowcase || REMOVED_SHOWCASE_USER_IDS.has(u.id) || u.username.toLowerCase() === 'oman_news') {
+      removedIds.add(u.id);
+    }
+  }
+
+  const nextUsers = schema.users.filter((u) => !removedIds.has(u.id));
+  if (nextUsers.length !== schema.users.length) {
+    schema.users = nextUsers;
+    changed = true;
+  }
+
+  const nextPosts = schema.posts.filter(
+    (p) => !removedIds.has(p.authorId) && !p.id.startsWith('post_om_')
+  );
+  if (nextPosts.length !== schema.posts.length) {
+    schema.posts = nextPosts;
+    changed = true;
+  }
+
+  const remainingPostIds = new Set(schema.posts.map((p) => p.id));
+  for (const post of schema.posts) {
+    const cleanLikes = post.likes.filter((id) => !removedIds.has(id));
+    if (cleanLikes.length !== post.likes.length) {
+      post.likes = cleanLikes;
+      changed = true;
+    }
+    const cleanComments = post.comments.filter((c) => !removedIds.has(c.authorId));
+    if (cleanComments.length !== post.comments.length) {
+      post.comments = cleanComments;
+      changed = true;
+    }
+  }
+
+  for (const u of schema.users) {
+    const cleanFollowers = u.followers.filter((id) => !removedIds.has(id));
+    if (cleanFollowers.length !== u.followers.length) {
+      u.followers = cleanFollowers;
+      changed = true;
+    }
+    const cleanFollowing = u.following.filter((id) => !removedIds.has(id));
+    if (cleanFollowing.length !== u.following.length) {
+      u.following = cleanFollowing;
+      changed = true;
+    }
+    const cleanSaved = u.savedPosts.filter((pid) => remainingPostIds.has(pid));
+    if (cleanSaved.length !== u.savedPosts.length) {
+      u.savedPosts = cleanSaved;
+      changed = true;
+    }
+    if (Array.isArray(u.blockedUsers)) {
+      const cleanBlocked = u.blockedUsers.filter((id) => !removedIds.has(id));
+      if (cleanBlocked.length !== u.blockedUsers.length) {
+        u.blockedUsers = cleanBlocked;
+        changed = true;
+      }
+    }
+  }
+
+  const nextStories = schema.stories.filter((s) => !removedIds.has(s.authorId));
+  if (nextStories.length !== schema.stories.length) {
+    schema.stories = nextStories;
+    changed = true;
+  }
+  for (const s of schema.stories) {
+    const cleanViewers = s.viewers.filter((id) => !removedIds.has(id));
+    if (cleanViewers.length !== s.viewers.length) {
+      s.viewers = cleanViewers;
+      changed = true;
+    }
+  }
+
+  const removedConvIds = new Set<string>();
+  const nextConversations: StoredConversation[] = [];
+  for (const conv of schema.conversations) {
+    if (conv.type === 'direct' && conv.memberIds.some((id) => removedIds.has(id))) {
+      removedConvIds.add(conv.id);
+      changed = true;
+      continue;
+    }
+    const cleanMembers = conv.memberIds.filter((id) => !removedIds.has(id));
+    if (cleanMembers.length !== conv.memberIds.length) {
+      conv.memberIds = cleanMembers;
+      changed = true;
+    }
+    const cleanAdmins = conv.adminIds.filter((id) => !removedIds.has(id));
+    if (cleanAdmins.length !== conv.adminIds.length) {
+      conv.adminIds = cleanAdmins;
+      changed = true;
+    }
+    if (removedIds.has(conv.creatorId)) {
+      conv.creatorId = 'usr_admin_sole';
+      changed = true;
+    }
+    nextConversations.push(conv);
+  }
+  schema.conversations = nextConversations;
+
+  const nextMessages = schema.messages.filter(
+    (m) => !removedConvIds.has(m.conversationId) && !removedIds.has(m.senderId) && m.id !== 'msg_seed_1'
+  );
+  if (nextMessages.length !== schema.messages.length) {
+    schema.messages = nextMessages;
+    changed = true;
+  }
+
+  const nextScores = schema.gameScores.filter((g) => !removedIds.has(g.userId));
+  if (nextScores.length !== schema.gameScores.length) {
+    schema.gameScores = nextScores;
+    changed = true;
+  }
+
+  const nextStreaks = schema.streaks.filter((s) => !s.userIds.some((id) => removedIds.has(id)));
+  if (nextStreaks.length !== schema.streaks.length) {
+    schema.streaks = nextStreaks;
+    changed = true;
+  }
+
+  for (const tourn of schema.chessTournaments) {
+    const cleanParticipants = tourn.participantIds.filter((id) => !removedIds.has(id));
+    if (cleanParticipants.length !== tourn.participantIds.length) {
+      tourn.participantIds = cleanParticipants;
+      changed = true;
+    }
+    for (const rid of removedIds) {
+      if (rid in tourn.scoresByUser) {
+        delete tourn.scoresByUser[rid];
+        changed = true;
+      }
+    }
+    if (removedIds.has(tourn.creatorId)) {
+      tourn.creatorId = 'usr_admin_sole';
+      changed = true;
+    }
+  }
+
+  for (const chl of schema.chessChallenges) {
+    if (removedIds.has(chl.creatorId)) {
+      chl.creatorId = 'usr_admin_sole';
+      changed = true;
+    }
+    const cleanCompleted = chl.completedByUserIds.filter((id) => !removedIds.has(id));
+    if (cleanCompleted.length !== chl.completedByUserIds.length) {
+      chl.completedByUserIds = cleanCompleted;
+      changed = true;
+    }
+    if (chl.acceptedByUserId && removedIds.has(chl.acceptedByUserId)) {
+      chl.acceptedByUserId = undefined;
+      changed = true;
+    }
+    if (chl.winnerUserId && removedIds.has(chl.winnerUserId)) {
+      chl.winnerUserId = undefined;
+      changed = true;
+    }
+    if (chl.id === 'cchl_seed_open_1v1' && chl.description.includes('من طارق')) {
+      chl.description = 'تحدٍ مباشر مفتوح لكل محبي الشطرنج — اقبل التحدي وابدأ المواجهة أونلاين فوراً!';
+      changed = true;
+    }
+  }
+
+  for (const b of schema.omanNewsBulletins) {
+    if (removedIds.has(b.authorId)) {
+      b.authorId = 'usr_admin_sole';
+      changed = true;
+    }
+  }
+
+  return changed;
 }
 
 function loadDatabase(): DatabaseSchema {
@@ -313,14 +569,34 @@ function loadDatabase(): DatabaseSchema {
     if (fs.existsSync(DB_FILE)) {
       const raw = fs.readFileSync(DB_FILE, 'utf-8');
       const parsed = JSON.parse(raw) as Partial<DatabaseSchema>;
-      return {
+      const now = Date.now();
+      const loaded: DatabaseSchema = {
         users: Array.isArray(parsed.users) ? parsed.users : [],
         posts: Array.isArray(parsed.posts) ? parsed.posts : [],
         stories: Array.isArray(parsed.stories) ? parsed.stories : [],
         conversations: Array.isArray(parsed.conversations) ? parsed.conversations : [],
         messages: Array.isArray(parsed.messages) ? parsed.messages : [],
         calls: Array.isArray(parsed.calls) ? parsed.calls : [],
+        streaks: Array.isArray(parsed.streaks) ? parsed.streaks : [],
+        challenges: Array.isArray(parsed.challenges) ? parsed.challenges : [],
+        gameScores: Array.isArray(parsed.gameScores)
+          ? parsed.gameScores.map(normalizeStoredGameScore).filter((g): g is StoredGameScore => Boolean(g))
+          : [],
+        chessTournaments:
+          Array.isArray(parsed.chessTournaments) && parsed.chessTournaments.length > 0
+            ? parsed.chessTournaments
+            : createSeedChessTournaments(now),
+        chessChallenges:
+          Array.isArray(parsed.chessChallenges) && parsed.chessChallenges.length > 0
+            ? parsed.chessChallenges
+            : createSeedChessChallenges(now),
+        reports: Array.isArray(parsed.reports) ? parsed.reports : [],
+        omanNewsBulletins: Array.isArray(parsed.omanNewsBulletins) ? parsed.omanNewsBulletins : [],
       };
+      if (sanitizeDatabaseNoShowcaseOrNewsPosts(loaded)) {
+        saveDatabase(loaded);
+      }
+      return loaded;
     }
   } catch (err) {
     console.error('Failed to load DB file, initializing fresh seed:', err);
@@ -405,6 +681,8 @@ function sanitizeUser(user: StoredUser, includeContact = false) {
     followers: user.followers,
     following: user.following,
     savedPosts: user.savedPosts,
+    blockedUsers: includeContact ? user.blockedUsers || [] : undefined,
+    snapCount: user.snapCount ?? 0,
     createdAt: user.createdAt,
     isShowcase: user.isShowcase,
   };
@@ -467,7 +745,7 @@ function ensureConfiguredAdmin(): StoredUser | null {
       isVerified: true,
       isSuspended: false,
       followers: [],
-      following: ['usr_noor_arch', 'usr_tariq_coffee', 'usr_layla_sky'],
+      following: [],
       savedPosts: [],
       createdAt: Date.now(),
     };
@@ -601,11 +879,110 @@ function pruneExpiredStories(): void {
   }
 }
 
+function getUtcDayKey(ts = Date.now()): string {
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+function dayDiffBetweenKeys(laterKey: string, earlierKey: string): number {
+  const t1 = Date.parse(`${laterKey}T00:00:00Z`);
+  const t2 = Date.parse(`${earlierKey}T00:00:00Z`);
+  if (Number.isNaN(t1) || Number.isNaN(t2)) return 0;
+  return Math.round((t1 - t2) / (24 * 3600 * 1000));
+}
+
+function makePairKey(userA: string, userB: string): [string, string] {
+  return userA < userB ? [userA, userB] : [userB, userA];
+}
+
+function makeStreakId(userA: string, userB: string): string {
+  const [a, b] = makePairKey(userA, userB);
+  return `stk_${a}__${b}`;
+}
+
+function refreshStreaks(): boolean {
+  const todayKey = getUtcDayKey();
+  let changed = false;
+  for (const st of db.streaks) {
+    // If a full day passed after the last mutual streak day, reset all days to 0
+    if (st.count > 0 && st.lastStreakDay && dayDiffBetweenKeys(todayKey, st.lastStreakDay) > 1) {
+      st.count = 0;
+      st.lastStreakDay = null;
+      st.lastSnapAtByUser = {};
+      st.updatedAt = Date.now();
+      changed = true;
+      continue;
+    }
+    // Also clear single-sided snap markers from >1 day ago
+    for (const [uid, ts] of Object.entries(st.lastSnapAtByUser || {})) {
+      if (dayDiffBetweenKeys(todayKey, getUtcDayKey(ts)) > 1) {
+        delete st.lastSnapAtByUser[uid];
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+function getOrCreateStreak(userA: string, userB: string): StoredStreak {
+  const [a, b] = makePairKey(userA, userB);
+  const id = `stk_${a}__${b}`;
+  let existing = db.streaks.find((s) => s.id === id);
+  if (!existing) {
+    existing = {
+      id,
+      userIds: [a, b],
+      count: 0,
+      lastSnapAtByUser: {},
+      lastStreakDay: null,
+      updatedAt: Date.now(),
+    };
+    db.streaks.push(existing);
+  }
+  return existing;
+}
+
+function recordUserSnap(userId: string, partnerId?: string): StoredStreak | null {
+  const user = db.users.find((u) => u.id === userId);
+  if (!user) return null;
+
+  user.snapCount = (user.snapCount ?? 0) + 1;
+  broadcastAll({ type: 'user:updated', user: sanitizeUser(user) });
+
+  if (!partnerId || partnerId === userId || !db.users.some((u) => u.id === partnerId)) {
+    return null;
+  }
+
+  refreshStreaks();
+  const now = Date.now();
+  const todayKey = getUtcDayKey(now);
+  const streak = getOrCreateStreak(userId, partnerId);
+  const [u1, u2] = streak.userIds;
+
+  streak.lastSnapAtByUser[userId] = now;
+  const ts1 = streak.lastSnapAtByUser[u1];
+  const ts2 = streak.lastSnapAtByUser[u2];
+  const bothSnappedToday =
+    Boolean(ts1 && getUtcDayKey(ts1) === todayKey) &&
+    Boolean(ts2 && getUtcDayKey(ts2) === todayKey);
+
+  if (bothSnappedToday && streak.lastStreakDay !== todayKey) {
+    streak.count += 1;
+    streak.lastStreakDay = todayKey;
+  }
+  streak.updatedAt = now;
+
+  broadcastToUsers([u1, u2, ...db.users.filter((u) => u.role === 'admin').map((u) => u.id)], {
+    type: 'streak:updated',
+    streak,
+  });
+  return streak;
+}
+
 async function startServer(): Promise<void> {
   const app = express();
   const server = http.createServer(app);
 
-  app.use(express.json({ limit: '25mb' }));
+  app.use(express.json({ limit: '75mb' }));
   app.use('/uploads', (_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();
@@ -672,7 +1049,7 @@ async function startServer(): Promise<void> {
       isVerified: true,
       isSuspended: false,
       followers: [],
-      following: ['usr_noor_arch', 'usr_tariq_coffee', 'usr_layla_sky'],
+      following: [],
       savedPosts: [],
       createdAt: Date.now(),
     };
@@ -712,6 +1089,7 @@ async function startServer(): Promise<void> {
       cleanUsername === 'admin' ||
       cleanUsername === adminHandle ||
       cleanUsername === 'inwhatgrap' ||
+      cleanUsername === 'oman_news' ||
       contact.trim().toLowerCase() === adminEmail
     ) {
       res.status(409).json({ error: 'هذا البريد أو اسم المستخدم محجوز للحساب الرسمي للتطبيق فقط.' });
@@ -738,7 +1116,7 @@ async function startServer(): Promise<void> {
       isVerified: false,
       isSuspended: false,
       followers: [],
-      following: ['usr_noor_arch', 'usr_tariq_coffee'],
+      following: [],
       savedPosts: [],
       createdAt: Date.now(),
     };
@@ -933,7 +1311,7 @@ async function startServer(): Promise<void> {
     const validUserIds = new Set(db.users.map((u) => u.id));
     const safeFollowing = Array.isArray(rawUser.following)
       ? rawUser.following.filter((id): id is string => typeof id === 'string' && validUserIds.has(id))
-      : ['usr_noor_arch', 'usr_tariq_coffee'];
+      : [];
 
     const restoredUser: StoredUser = {
       id: candidateId,
@@ -952,6 +1330,7 @@ async function startServer(): Promise<void> {
       followers: [],
       following: safeFollowing,
       savedPosts: [],
+      snapCount: typeof rawUser.snapCount === 'number' && rawUser.snapCount >= 0 ? Math.floor(rawUser.snapCount) : 0,
       createdAt: typeof rawUser.createdAt === 'number' ? rawUser.createdAt : Date.now(),
     };
 
@@ -1025,6 +1404,7 @@ async function startServer(): Promise<void> {
       'image/gif': '.gif',
       'video/mp4': '.mp4',
       'video/webm': '.webm',
+      'video/quicktime': '.mov',
       'audio/webm': '.webm',
       'audio/ogg': '.ogg',
       'audio/mp4': '.mp4',
@@ -1036,8 +1416,8 @@ async function startServer(): Promise<void> {
       return;
     }
     const buf = Buffer.from(match[2], 'base64');
-    if (buf.length > 16 * 1024 * 1024) {
-      res.status(413).json({ error: 'حجم الملف يتجاوز الحد المسموح (16 ميجابايت).' });
+    if (buf.length > 50 * 1024 * 1024) {
+      res.status(413).json({ error: 'حجم الملف يتجاوز الحد المسموح (50 ميجابايت).' });
       return;
     }
     const filename = `${crypto.randomUUID()}${ext}`;
@@ -1056,6 +1436,9 @@ async function startServer(): Promise<void> {
   // Bootstrap initial state for authenticated user
   app.get('/api/bootstrap', requireAuth, (req: AuthedRequest, res) => {
     pruneExpiredStories();
+    if (refreshStreaks()) {
+      persist();
+    }
     const me = req.currentUser!;
     const isAdmin = me.role === 'admin';
 
@@ -1071,6 +1454,13 @@ async function startServer(): Promise<void> {
       .filter((c) => isAdmin || c.callerId === me.id || c.targetUserIds.includes(me.id))
       .sort((a, b) => b.startedAt - a.startedAt)
       .slice(0, 60);
+    const streaks = db.streaks.filter((s) => isAdmin || s.userIds.includes(me.id));
+    const challenges = [...db.challenges].sort((a, b) => b.createdAt - a.createdAt);
+    const gameScores = [...db.gameScores].sort((a, b) => b.totalPoints - a.totalPoints);
+    const chessTournaments = [...db.chessTournaments].sort((a, b) => b.createdAt - a.createdAt);
+    const chessChallenges = [...db.chessChallenges].sort((a, b) => b.createdAt - a.createdAt);
+    const reports = isAdmin ? [...db.reports].sort((a, b) => b.createdAt - a.createdAt) : [];
+    const omanNewsBulletins = [...db.omanNewsBulletins].sort((a, b) => b.createdAt - a.createdAt);
 
     res.json({
       me: sanitizeUser(me, true),
@@ -1080,9 +1470,2966 @@ async function startServer(): Promise<void> {
       conversations,
       messages,
       calls,
+      streaks,
+      challenges,
+      gameScores,
+      chessTournaments,
+      chessChallenges,
+      reports,
+      omanNewsBulletins,
       onlineUserIds: getOnlineUserIds(),
     });
   });
+
+  // Record a quick camera snap (+1 snapCount, and optional friend streak progress)
+  app.post('/api/streaks/snap', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const { partnerId } = req.body as { partnerId?: string };
+    const cleanPartnerId = typeof partnerId === 'string' && partnerId.trim() ? partnerId.trim() : undefined;
+    const streak = recordUserSnap(me.id, cleanPartnerId);
+    persist();
+    res.status(201).json({
+      snapCount: me.snapCount ?? 0,
+      streak,
+    });
+  });
+
+  // ================== CHALLENGES ROUTES (التحديات واختيار الفائز) ==================
+
+  app.post('/api/challenges', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const { title, description, prize, mediaRequirement } = req.body as {
+      title?: string;
+      description?: string;
+      prize?: string;
+      mediaRequirement?: StoredChallenge['mediaRequirement'];
+    };
+    const cleanTitle = (title || '').trim().slice(0, 120);
+    const cleanDesc = (description || '').trim().slice(0, 800);
+    const cleanPrize = (prize || '').trim().slice(0, 120);
+    if (cleanTitle.length < 3) {
+      res.status(400).json({ error: 'يرجى إدخال عنوان التحدي (3 أحرف على الأقل).' });
+      return;
+    }
+    const reqMode: StoredChallenge['mediaRequirement'] =
+      mediaRequirement === 'image' || mediaRequirement === 'video' || mediaRequirement === 'text'
+        ? mediaRequirement
+        : 'any';
+
+    const challenge: StoredChallenge = {
+      id: `chl_${crypto.randomUUID().slice(0, 12)}`,
+      creatorId: me.id,
+      title: cleanTitle,
+      description: cleanDesc,
+      prize: cleanPrize,
+      mediaRequirement: reqMode,
+      status: 'open',
+      entries: [],
+      createdAt: Date.now(),
+    };
+    db.challenges.unshift(challenge);
+    persist();
+    broadcastAll({ type: 'challenge:created', challenge });
+    res.status(201).json({ challenge });
+  });
+
+  app.patch('/api/challenges/:challengeId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const challenge = db.challenges.find((c) => c.id === req.params.challengeId);
+    if (!challenge) {
+      res.status(404).json({ error: 'التحدي غير موجود.' });
+      return;
+    }
+    const { title, description, prize, status } = req.body as {
+      title?: string;
+      description?: string;
+      prize?: string;
+      status?: 'open' | 'completed';
+    };
+    if (typeof title === 'string' && title.trim().length >= 3) {
+      challenge.title = title.trim().slice(0, 120);
+    }
+    if (typeof description === 'string') {
+      challenge.description = description.trim().slice(0, 800);
+    }
+    if (typeof prize === 'string') {
+      challenge.prize = prize.trim().slice(0, 120);
+    }
+    if (status === 'open' || status === 'completed') {
+      challenge.status = status;
+      if (status === 'open') {
+        challenge.winnerEntryId = undefined;
+        challenge.winnerUserId = undefined;
+        challenge.winnerNote = undefined;
+        challenge.decidedAt = undefined;
+      }
+    }
+    persist();
+    broadcastAll({ type: 'challenge:updated', challenge });
+    res.json({ challenge });
+  });
+
+  app.delete('/api/challenges/:challengeId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const challenge = db.challenges.find((c) => c.id === req.params.challengeId);
+    if (!challenge) {
+      res.status(404).json({ error: 'التحدي غير موجود.' });
+      return;
+    }
+    db.challenges = db.challenges.filter((c) => c.id !== challenge.id);
+    persist();
+    broadcastAll({ type: 'challenge:deleted', challengeId: challenge.id });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/challenges/:challengeId/entries', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const challenge = db.challenges.find((c) => c.id === req.params.challengeId);
+    if (!challenge) {
+      res.status(404).json({ error: 'التحدي غير موجود.' });
+      return;
+    }
+    if (challenge.status !== 'open') {
+      res.status(400).json({ error: 'تم إغلاق هذا التحدي واختيار نتيجته.' });
+      return;
+    }
+    const { caption, mediaUrl, mediaType } = req.body as {
+      caption?: string;
+      mediaUrl?: string;
+      mediaType?: 'text' | 'image' | 'video';
+    };
+    const mType: StoredChallengeEntry['mediaType'] =
+      mediaType === 'image' || mediaType === 'video' ? mediaType : 'text';
+    const cleanUrl = (mediaUrl || '').trim();
+    const cleanCaption = (caption || '').trim().slice(0, 600);
+
+    if ((mType === 'image' || mType === 'video') && (!cleanUrl || !isSafeMediaUrl(cleanUrl))) {
+      res.status(400).json({ error: 'ملف المشاركة غير صالح.' });
+      return;
+    }
+    if (mType === 'text' && !cleanCaption) {
+      res.status(400).json({ error: 'يرجى كتابة مشاركتك أو إرفاق صورة أو فيديو.' });
+      return;
+    }
+    if (challenge.mediaRequirement === 'image' && mType !== 'image') {
+      res.status(400).json({ error: 'هذا التحدي يتطلب المشاركة بصورة.' });
+      return;
+    }
+    if (challenge.mediaRequirement === 'video' && mType !== 'video') {
+      res.status(400).json({ error: 'هذا التحدي يتطلب المشاركة بمقطع فيديو.' });
+      return;
+    }
+
+    const entry: StoredChallengeEntry = {
+      id: `ent_${crypto.randomUUID().slice(0, 12)}`,
+      authorId: me.id,
+      caption: cleanCaption,
+      mediaUrl: cleanUrl || undefined,
+      mediaType: mType,
+      likes: [],
+      createdAt: Date.now(),
+    };
+    challenge.entries.unshift(entry);
+    if (mType === 'image' || mType === 'video') {
+      recordUserSnap(me.id);
+    }
+    persist();
+    broadcastAll({ type: 'challenge:updated', challenge });
+    res.status(201).json({ challenge, entry, snapCount: me.snapCount ?? 0 });
+  });
+
+  app.post('/api/challenges/:challengeId/entries/:entryId/like', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const challenge = db.challenges.find((c) => c.id === req.params.challengeId);
+    if (!challenge) {
+      res.status(404).json({ error: 'التحدي غير موجود.' });
+      return;
+    }
+    const entry = challenge.entries.find((e) => e.id === req.params.entryId);
+    if (!entry) {
+      res.status(404).json({ error: 'المشاركة غير موجودة.' });
+      return;
+    }
+    if (entry.likes.includes(me.id)) {
+      entry.likes = entry.likes.filter((id) => id !== me.id);
+    } else {
+      entry.likes.push(me.id);
+    }
+    persist();
+    broadcastAll({ type: 'challenge:updated', challenge });
+    res.json({ challenge });
+  });
+
+  app.delete('/api/challenges/:challengeId/entries/:entryId', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const challenge = db.challenges.find((c) => c.id === req.params.challengeId);
+    if (!challenge) {
+      res.status(404).json({ error: 'التحدي غير موجود.' });
+      return;
+    }
+    const entry = challenge.entries.find((e) => e.id === req.params.entryId);
+    if (!entry) {
+      res.status(404).json({ error: 'المشاركة غير موجودة.' });
+      return;
+    }
+    if (me.role !== 'admin' && entry.authorId !== me.id) {
+      res.status(403).json({ error: 'غير مصرح لك بحذف هذه المشاركة.' });
+      return;
+    }
+    challenge.entries = challenge.entries.filter((e) => e.id !== entry.id);
+    if (challenge.winnerEntryId === entry.id) {
+      challenge.winnerEntryId = undefined;
+      challenge.winnerUserId = undefined;
+      challenge.winnerNote = undefined;
+      challenge.decidedAt = undefined;
+      challenge.status = 'open';
+    }
+    persist();
+    broadcastAll({ type: 'challenge:updated', challenge });
+    res.json({ challenge });
+  });
+
+  app.post('/api/challenges/:challengeId/winner', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const challenge = db.challenges.find((c) => c.id === req.params.challengeId);
+    if (!challenge) {
+      res.status(404).json({ error: 'التحدي غير موجود.' });
+      return;
+    }
+    const { entryId, winnerNote, bonusSnaps } = req.body as {
+      entryId?: string;
+      winnerNote?: string;
+      bonusSnaps?: number;
+    };
+    const entry = challenge.entries.find((e) => e.id === entryId);
+    if (!entry) {
+      res.status(404).json({ error: 'المشاركة المختارة غير موجودة.' });
+      return;
+    }
+    const winnerUser = db.users.find((u) => u.id === entry.authorId);
+    challenge.winnerEntryId = entry.id;
+    challenge.winnerUserId = entry.authorId;
+    challenge.winnerNote = typeof winnerNote === 'string' ? winnerNote.trim().slice(0, 300) : '';
+    challenge.decidedAt = Date.now();
+    challenge.status = 'completed';
+
+    const reward =
+      typeof bonusSnaps === 'number' && Number.isFinite(bonusSnaps)
+        ? Math.max(0, Math.min(500, Math.round(bonusSnaps)))
+        : 0;
+    if (winnerUser && reward > 0) {
+      winnerUser.snapCount = (winnerUser.snapCount ?? 0) + reward;
+      broadcastAll({ type: 'user:updated', user: sanitizeUser(winnerUser) });
+    }
+
+    persist();
+    broadcastAll({ type: 'challenge:updated', challenge });
+    res.json({
+      challenge,
+      winnerUser: winnerUser ? sanitizeUser(winnerUser) : undefined,
+    });
+  });
+
+  // ================== CHESS LEADERBOARD, TOURNAMENTS & CHALLENGES ==================
+
+  function creditOpenTournaments(userId: string, points: number): StoredChessTournament[] {
+    if (points <= 0) return [];
+    const updated: StoredChessTournament[] = [];
+    for (const t of db.chessTournaments) {
+      if (t.status === 'open' && t.participantIds.includes(userId)) {
+        t.scoresByUser[userId] = (t.scoresByUser[userId] || 0) + points;
+        updated.push(t);
+      }
+    }
+    return updated;
+  }
+
+  function recordUserGameWin(
+    userId: string,
+    _game: StoredAnyLeaderboardKey,
+    won: boolean,
+    earnedPoints: number
+  ): { entry: StoredGameScore; snapCount: number; updatedTournaments: StoredChessTournament[] } {
+    const user = db.users.find((u) => u.id === userId);
+    let entry = db.gameScores.find((g) => g.userId === userId);
+    if (!entry) {
+      entry = {
+        userId,
+        totalPoints: 0,
+        totalWins: 0,
+        chessWins: 0,
+        winStreak: 0,
+        updatedAt: Date.now(),
+      };
+      db.gameScores.push(entry);
+    }
+
+    entry.totalPoints += earnedPoints;
+    entry.updatedAt = Date.now();
+    if (won) {
+      entry.totalWins += 1;
+      entry.chessWins = (entry.chessWins || 0) + 1;
+      entry.winStreak += 1;
+      if (user) {
+        user.snapCount = (user.snapCount || 0) + 1;
+      }
+    } else {
+      entry.winStreak = 0;
+    }
+
+    const updatedTournaments = creditOpenTournaments(userId, earnedPoints);
+    return { entry, snapCount: user?.snapCount ?? 0, updatedTournaments };
+  }
+
+  app.post('/api/games/result', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const { game, won, score } = req.body as {
+      game?: StoredAnyLeaderboardKey;
+      won?: boolean;
+      score?: number;
+    };
+
+    if (game !== 'chess') {
+      res.status(400).json({ error: 'اللعبة المتاحة هي الشطرنج فقط.' });
+      return;
+    }
+
+    const safeScore =
+      typeof score === 'number' && Number.isFinite(score)
+        ? Math.max(0, Math.min(500, Math.round(score)))
+        : 0;
+    const isWin = Boolean(won);
+    const earnedPoints = isWin
+      ? 32 + Math.min(18, safeScore * 2)
+      : 8 + Math.min(8, safeScore);
+
+    const { entry, snapCount, updatedTournaments } = recordUserGameWin(me.id, 'chess', isWin, earnedPoints);
+    const sorted = [...db.gameScores].sort((a, b) => b.totalPoints - a.totalPoints);
+    persist();
+    broadcastAll({ type: 'game:leaderboard_updated', gameScores: sorted });
+    for (const t of updatedTournaments) {
+      broadcastAll({ type: 'chess_tournament:updated', tournament: t });
+    }
+    res.status(201).json({
+      entry,
+      earnedPoints,
+      snapCount,
+      gameScores: sorted,
+    });
+  });
+
+  app.post('/api/admin/games/reset', requireAuth, requireAdmin, (_req: AuthedRequest, res) => {
+    db.gameScores = [];
+    persist();
+    broadcastAll({ type: 'game:leaderboard_updated', gameScores: [] });
+    res.json({ ok: true, gameScores: [] });
+  });
+
+  // ================== CHESS TOP-3 TOURNAMENTS (مسابقات المراكز الأولى) ==================
+
+  app.post('/api/chess/tournaments', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const { title, description, prizeFirst, prizeSecond, prizeThird } = req.body as {
+      title?: string;
+      description?: string;
+      prizeFirst?: string;
+      prizeSecond?: string;
+      prizeThird?: string;
+    };
+
+    const cleanTitle = (title || '').trim().slice(0, 80);
+    if (cleanTitle.length < 3) {
+      res.status(400).json({ error: 'يرجى كتابة عنوان واضح للمسابقة.' });
+      return;
+    }
+
+    const tournament: StoredChessTournament = {
+      id: `ctour_${crypto.randomUUID().slice(0, 10)}`,
+      title: cleanTitle,
+      description: (description || '').trim().slice(0, 300) || 'مسابقة شطرنج رسمية لتحديد أصحاب المراكز الثلاثة الأولى.',
+      prizeFirst: (prizeFirst || '').trim().slice(0, 80) || '🥇 120 نقطة + 5 نقاط سناب + وسام البطولة',
+      prizeSecond: (prizeSecond || '').trim().slice(0, 80) || '🥈 75 نقطة + 3 نقاط سناب',
+      prizeThird: (prizeThird || '').trim().slice(0, 80) || '🥉 40 نقطة + 2 نقطة سناب',
+      status: 'open',
+      participantIds: [],
+      scoresByUser: {},
+      creatorId: me.id,
+      createdAt: Date.now(),
+    };
+
+    db.chessTournaments.unshift(tournament);
+    persist();
+    broadcastAll({ type: 'chess_tournament:created', tournament });
+    res.status(201).json({ tournament });
+  });
+
+  app.post('/api/chess/tournaments/:tournamentId/join', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const tournament = db.chessTournaments.find((t) => t.id === req.params.tournamentId);
+    if (!tournament) {
+      res.status(404).json({ error: 'المسابقة غير موجودة.' });
+      return;
+    }
+    if (tournament.status !== 'open') {
+      res.status(409).json({ error: 'انتهت هذه المسابقة بالفعل.' });
+      return;
+    }
+    if (!tournament.participantIds.includes(me.id)) {
+      tournament.participantIds.push(me.id);
+      if (typeof tournament.scoresByUser[me.id] !== 'number') {
+        tournament.scoresByUser[me.id] = 0;
+      }
+      persist();
+      broadcastAll({ type: 'chess_tournament:updated', tournament });
+    }
+    res.json({ tournament });
+  });
+
+  app.post('/api/chess/tournaments/:tournamentId/complete', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const tournament = db.chessTournaments.find((t) => t.id === req.params.tournamentId);
+    if (!tournament) {
+      res.status(404).json({ error: 'المسابقة غير موجودة.' });
+      return;
+    }
+    if (tournament.status === 'completed') {
+      res.status(409).json({ error: 'تم إعلان نتائج هذه المسابقة مسبقاً.' });
+      return;
+    }
+
+    const rankedIds = [...tournament.participantIds].sort((a, b) => {
+      const scoreDiff = (tournament.scoresByUser[b] || 0) - (tournament.scoresByUser[a] || 0);
+      if (scoreDiff !== 0) return scoreDiff;
+      const lbA = db.gameScores.find((g) => g.userId === a)?.totalPoints || 0;
+      const lbB = db.gameScores.find((g) => g.userId === b)?.totalPoints || 0;
+      return lbB - lbA;
+    });
+
+    const bonuses: Array<{ rank: 1 | 2 | 3; pts: number; snaps: number; prize: string }> = [
+      { rank: 1, pts: 120, snaps: 5, prize: tournament.prizeFirst },
+      { rank: 2, pts: 75, snaps: 3, prize: tournament.prizeSecond },
+      { rank: 3, pts: 40, snaps: 2, prize: tournament.prizeThird },
+    ];
+
+    const winners: StoredChessTournamentWinner[] = [];
+    const updatedUsers: StoredUser[] = [];
+
+    bonuses.forEach((b, idx) => {
+      const uid = rankedIds[idx];
+      if (!uid) return;
+      const basePts = tournament.scoresByUser[uid] || 0;
+      tournament.scoresByUser[uid] = basePts + b.pts;
+      winners.push({
+        rank: b.rank,
+        userId: uid,
+        points: tournament.scoresByUser[uid],
+        rewardLabel: b.prize,
+      });
+
+      const user = db.users.find((u) => u.id === uid);
+      if (user) {
+        user.snapCount = (user.snapCount || 0) + b.snaps;
+        updatedUsers.push(user);
+      }
+      let lb = db.gameScores.find((g) => g.userId === uid);
+      if (!lb) {
+        lb = {
+          userId: uid,
+          totalPoints: 0,
+          totalWins: 0,
+          chessWins: 0,
+          winStreak: 0,
+          updatedAt: Date.now(),
+        };
+        db.gameScores.push(lb);
+      }
+      lb.totalPoints += b.pts;
+      lb.updatedAt = Date.now();
+    });
+
+    tournament.winners = winners;
+    tournament.status = 'completed';
+    tournament.completedAt = Date.now();
+
+    const sortedLb = [...db.gameScores].sort((a, b) => b.totalPoints - a.totalPoints);
+    persist();
+    broadcastAll({ type: 'chess_tournament:updated', tournament });
+    broadcastAll({ type: 'game:leaderboard_updated', gameScores: sortedLb });
+    for (const u of updatedUsers) {
+      broadcastAll({ type: 'user:updated', user: sanitizeUser(u) });
+    }
+    res.json({ tournament, gameScores: sortedLb });
+  });
+
+  app.delete('/api/chess/tournaments/:tournamentId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const exists = db.chessTournaments.some((t) => t.id === req.params.tournamentId);
+    if (!exists) {
+      res.status(404).json({ error: 'المسابقة غير موجودة.' });
+      return;
+    }
+    db.chessTournaments = db.chessTournaments.filter((t) => t.id !== req.params.tournamentId);
+    persist();
+    broadcastAll({ type: 'chess_tournament:deleted', tournamentId: req.params.tournamentId });
+    res.json({ ok: true });
+  });
+
+  // ================== CHESS CHALLENGES (تحديات الشطرنج 1v1 والمهارة) ==================
+
+  app.post('/api/chess/challenges', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const { title, description, kind, difficulty, timeControlSec, rewardPoints, rewardSnaps } = req.body as {
+      title?: string;
+      description?: string;
+      kind?: 'open_1v1' | 'ai_skill';
+      difficulty?: GameDifficulty;
+      timeControlSec?: number;
+      rewardPoints?: number;
+      rewardSnaps?: number;
+    };
+
+    const cleanTitle = (title || '').trim().slice(0, 80);
+    if (cleanTitle.length < 3) {
+      res.status(400).json({ error: 'يرجى كتابة عنوان واضح للتحدي.' });
+      return;
+    }
+    const cleanKind: 'open_1v1' | 'ai_skill' =
+      kind === 'ai_skill' && me.role === 'admin' ? 'ai_skill' : 'open_1v1';
+    const cleanDiff: GameDifficulty =
+      difficulty === 'easy' || difficulty === 'hard' ? difficulty : 'medium';
+    const cleanTime =
+      typeof timeControlSec === 'number' && Number.isFinite(timeControlSec)
+        ? timeControlSec <= 0
+          ? 0
+          : Math.max(60, Math.min(7200, Math.round(timeControlSec)))
+        : 0;
+    const cleanPts =
+      typeof rewardPoints === 'number' && Number.isFinite(rewardPoints)
+        ? Math.max(15, Math.min(250, Math.round(rewardPoints)))
+        : 45;
+    const cleanSnaps =
+      typeof rewardSnaps === 'number' && Number.isFinite(rewardSnaps)
+        ? Math.max(0, Math.min(10, Math.round(rewardSnaps)))
+        : 1;
+
+    const challenge: StoredChessChallenge = {
+      id: `cchal_${crypto.randomUUID().slice(0, 10)}`,
+      title: cleanTitle,
+      description:
+        (description || '').trim().slice(0, 240) ||
+        (cleanKind === 'open_1v1' ? 'تحدي 1v1 مفتوح — أول لاعب يقبل التحدي تبدأ المباراة فوراً.' : 'تحدي مهارة ضد الذكاء الاصطناعي.'),
+      kind: cleanKind,
+      difficulty: cleanDiff,
+      timeControlSec: cleanTime,
+      rewardPoints: cleanPts,
+      rewardSnaps: cleanSnaps,
+      creatorId: me.id,
+      completedByUserIds: [],
+      status: 'open',
+      createdAt: Date.now(),
+    };
+
+    db.chessChallenges.unshift(challenge);
+    persist();
+    broadcastAll({ type: 'chess_challenge:created', challenge });
+    res.status(201).json({ challenge });
+  });
+
+  app.post('/api/chess/challenges/:challengeId/complete', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const challenge = db.chessChallenges.find((c) => c.id === req.params.challengeId);
+    if (!challenge) {
+      res.status(404).json({ error: 'التحدي غير موجود.' });
+      return;
+    }
+    if (challenge.kind !== 'ai_skill') {
+      res.status(400).json({ error: 'تحديات 1v1 تكتمل تلقائياً عند نهاية المباراة.' });
+      return;
+    }
+    if (challenge.completedByUserIds.includes(me.id)) {
+      res.json({ challenge, alreadyCompleted: true });
+      return;
+    }
+
+    challenge.completedByUserIds.push(me.id);
+    const { updatedTournaments } = recordUserGameWin(me.id, 'chess', true, challenge.rewardPoints);
+    if (challenge.rewardSnaps > 1) {
+      me.snapCount = (me.snapCount || 0) + (challenge.rewardSnaps - 1);
+    }
+
+    const sortedLb = [...db.gameScores].sort((a, b) => b.totalPoints - a.totalPoints);
+    persist();
+    broadcastAll({ type: 'chess_challenge:updated', challenge });
+    broadcastAll({ type: 'game:leaderboard_updated', gameScores: sortedLb });
+    broadcastAll({ type: 'user:updated', user: sanitizeUser(me) });
+    for (const t of updatedTournaments) {
+      broadcastAll({ type: 'chess_tournament:updated', tournament: t });
+    }
+    res.json({
+      challenge,
+      gameScores: sortedLb,
+      snapCount: me.snapCount ?? 0,
+    });
+  });
+
+  app.delete('/api/chess/challenges/:challengeId', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const challenge = db.chessChallenges.find((c) => c.id === req.params.challengeId);
+    if (!challenge) {
+      res.status(404).json({ error: 'التحدي غير موجود.' });
+      return;
+    }
+    if (me.role !== 'admin' && challenge.creatorId !== me.id) {
+      res.status(403).json({ error: 'غير مصرح لك بحذف هذا التحدي.' });
+      return;
+    }
+    db.chessChallenges = db.chessChallenges.filter((c) => c.id !== challenge.id);
+    persist();
+    broadcastAll({ type: 'chess_challenge:deleted', challengeId: challenge.id });
+    res.json({ ok: true });
+  });
+
+  // ================== CHESS ONLINE 1v1 ROOMS (غرف الشطرنج المباشرة) ==================
+
+  interface BoardSeatInternal {
+    slot: number;
+    userId: string | null;
+    name: string;
+    avatarUrl?: string;
+    isBot: boolean;
+    team: number;
+    connected: boolean;
+  }
+
+  interface BoardRoomInternal {
+    id: string;
+    code: string;
+    hostUserId: string;
+    gameKind: BoardGameKind;
+    maxPlayers: number;
+    fillBots: boolean;
+    difficulty: GameDifficulty;
+    chessTimeSec: number;
+    status: 'lobby' | 'playing' | 'finished';
+    winnerLabel: string;
+    challengeId?: string;
+    seats: BoardSeatInternal[];
+    voiceUserIds: Set<string>;
+    chess?: ChessClientState;
+    clockTimer: ReturnType<typeof setInterval> | null;
+    botTimer: ReturnType<typeof setTimeout> | null;
+  }
+
+  const boardRooms = new Map<string, BoardRoomInternal>();
+
+  function generateBoardCode(): string {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for (let attempt = 0; attempt < 25; attempt++) {
+      let code = '';
+      for (let i = 0; i < 4; i++) {
+        code += chars[Math.floor(Math.random() * chars.length)];
+      }
+      const clash = Array.from(boardRooms.values()).some((r) => r.code === code);
+      if (!clash) return code;
+    }
+    return String(Math.floor(1000 + Math.random() * 9000));
+  }
+
+  function buildBoardSeats(
+    hostUser: StoredUser,
+    fillBots: boolean,
+    existingHumans: Array<{ userId: string; name: string; avatarUrl?: string; connected: boolean }> = []
+  ): BoardSeatInternal[] {
+    const maxP = 2;
+    const humans = existingHumans.length
+      ? existingHumans.slice(0, maxP)
+      : [{ userId: hostUser.id, name: hostUser.fullName, avatarUrl: hostUser.avatarUrl, connected: true }];
+
+    const seats: BoardSeatInternal[] = [];
+    for (let i = 0; i < maxP; i++) {
+      const human = humans[i];
+      const colorTitle = i === 0 ? 'الأبيض' : 'الأسود';
+      if (human) {
+        seats.push({
+          slot: i,
+          userId: human.userId,
+          name: human.name,
+          avatarUrl: human.avatarUrl,
+          isBot: false,
+          team: i,
+          connected: human.connected,
+        });
+      } else if (fillBots) {
+        seats.push({
+          slot: i,
+          userId: null,
+          name: `بوت ${colorTitle}`,
+          isBot: true,
+          team: i,
+          connected: true,
+        });
+      }
+    }
+    return seats;
+  }
+
+  function serializeBoardRoomForViewer(room: BoardRoomInternal) {
+    return {
+      id: room.id,
+      code: room.code,
+      hostUserId: room.hostUserId,
+      gameKind: 'chess' as const,
+      maxPlayers: room.maxPlayers,
+      fillBots: room.fillBots,
+      difficulty: room.difficulty,
+      chessTimeSec: room.chessTimeSec,
+      status: room.status,
+      winnerLabel: room.winnerLabel,
+      challengeId: room.challengeId,
+      seats: room.seats.map((s) => ({ ...s })),
+      voiceUserIds: Array.from(room.voiceUserIds),
+      chess: room.chess,
+    };
+  }
+
+  function stopBoardTimers(room: BoardRoomInternal) {
+    if (room.clockTimer) {
+      clearInterval(room.clockTimer);
+      room.clockTimer = null;
+    }
+    if (room.botTimer) {
+      clearTimeout(room.botTimer);
+      room.botTimer = null;
+    }
+  }
+
+  function broadcastBoardRoom(room: BoardRoomInternal) {
+    const payload = serializeBoardRoomForViewer(room);
+    for (const seat of room.seats) {
+      if (seat.userId && !seat.isBot) {
+        sendToUser(seat.userId, {
+          type: 'board:room_state',
+          room: payload,
+        });
+      }
+    }
+  }
+
+  function broadcastBoardRoomsList() {
+    const list = Array.from(boardRooms.values())
+      .filter((r) => r.status === 'lobby' || r.status === 'finished')
+      .map((r) => serializeBoardRoomForViewer(r));
+    broadcastAll({ type: 'board:rooms_list', rooms: list });
+  }
+
+  function finalizeBoardMatch(room: BoardRoomInternal, winningColor: 'w' | 'b' | 'draw') {
+    if (room.status === 'finished') return;
+    room.status = 'finished';
+    stopBoardTimers(room);
+
+    let anyUpdated = false;
+    const touchedTournaments = new Map<string, StoredChessTournament>();
+    const winnerIdx = winningColor === 'w' ? 0 : winningColor === 'b' ? 1 : -1;
+    room.winnerLabel =
+      winningColor === 'draw'
+        ? 'انتهت مباراة الشطرنج بالتعادل!'
+        : `فوز ${room.seats[winnerIdx]?.name || (winnerIdx === 0 ? 'الأبيض' : 'الأسود')}!`;
+
+    for (const seat of room.seats) {
+      if (!seat.isBot && seat.userId) {
+        const won = winnerIdx === seat.slot;
+        const { updatedTournaments } = recordUserGameWin(seat.userId, 'chess', won, won ? 36 : 10);
+        updatedTournaments.forEach((t) => touchedTournaments.set(t.id, t));
+        anyUpdated = true;
+      }
+    }
+
+    if (room.challengeId) {
+      const ch = db.chessChallenges.find((c) => c.id === room.challengeId);
+      if (ch && ch.status !== 'completed') {
+        ch.status = 'completed';
+        const winnerSeat = winnerIdx >= 0 ? room.seats[winnerIdx] : undefined;
+        if (winnerSeat?.userId) {
+          ch.winnerUserId = winnerSeat.userId;
+          if (!ch.completedByUserIds.includes(winnerSeat.userId)) {
+            ch.completedByUserIds.push(winnerSeat.userId);
+          }
+          const { updatedTournaments } = recordUserGameWin(
+            winnerSeat.userId,
+            'chess',
+            true,
+            ch.rewardPoints
+          );
+          updatedTournaments.forEach((t) => touchedTournaments.set(t.id, t));
+          const winUser = db.users.find((u) => u.id === winnerSeat.userId);
+          if (winUser && ch.rewardSnaps > 1) {
+            winUser.snapCount = (winUser.snapCount || 0) + (ch.rewardSnaps - 1);
+            broadcastAll({ type: 'user:updated', user: sanitizeUser(winUser) });
+          }
+        }
+        broadcastAll({ type: 'chess_challenge:updated', challenge: ch });
+        anyUpdated = true;
+      }
+    }
+
+    if (anyUpdated) {
+      const sortedLb = [...db.gameScores].sort((a, b) => b.totalPoints - a.totalPoints);
+      persist();
+      broadcastAll({ type: 'game:leaderboard_updated', gameScores: sortedLb });
+      for (const t of touchedTournaments.values()) {
+        broadcastAll({ type: 'chess_tournament:updated', tournament: t });
+      }
+    }
+    broadcastBoardRoom(room);
+    broadcastBoardRoomsList();
+  }
+
+  function scheduleBoardBotTurnIfNeeded(room: BoardRoomInternal) {
+    if (room.status !== 'playing') return;
+    if (room.botTimer) {
+      clearTimeout(room.botTimer);
+      room.botTimer = null;
+    }
+
+    if (room.chess && room.chess.status === 'playing') {
+      const activeSlot = room.chess.turn === 'w' ? 0 : 1;
+      const activeSeat = room.seats[activeSlot];
+      if (activeSeat?.isBot) {
+        room.botTimer = setTimeout(() => {
+          if (room.status !== 'playing' || !room.chess || room.chess.status !== 'playing') return;
+          const mv = chooseBestChessMove(room.chess, room.difficulty);
+          if (!mv) return;
+          const next = applyChessMove(room.chess, mv.from, mv.to, mv.promotion);
+          if (!next) return;
+          room.chess = next;
+          if (next.status !== 'playing' && next.winner) {
+            finalizeBoardMatch(room, next.winner);
+          } else {
+            broadcastBoardRoom(room);
+            scheduleBoardBotTurnIfNeeded(room);
+          }
+        }, 650);
+      }
+    }
+  }
+
+  function startBoardMatch(room: BoardRoomInternal) {
+    stopBoardTimers(room);
+    room.status = 'playing';
+    room.winnerLabel = '';
+    room.chess = createInitialChessState(room.chessTimeSec);
+
+    if (room.chessTimeSec > 0) {
+      room.clockTimer = setInterval(() => {
+        if (room.status !== 'playing' || !room.chess || room.chess.status !== 'playing') return;
+        if (room.chess.history.length === 0) return;
+        if (room.chess.turn === 'w') {
+          room.chess.whiteTimeSec = Math.max(0, room.chess.whiteTimeSec - 1);
+          if (room.chess.whiteTimeSec === 0) {
+            room.chess.status = 'timeout';
+            room.chess.winner = 'b';
+            finalizeBoardMatch(room, 'b');
+            return;
+          }
+        } else {
+          room.chess.blackTimeSec = Math.max(0, room.chess.blackTimeSec - 1);
+          if (room.chess.blackTimeSec === 0) {
+            room.chess.status = 'timeout';
+            room.chess.winner = 'w';
+            finalizeBoardMatch(room, 'w');
+            return;
+          }
+        }
+        broadcastBoardRoom(room);
+      }, 1000);
+    }
+
+    broadcastBoardRoom(room);
+    broadcastBoardRoomsList();
+    scheduleBoardBotTurnIfNeeded(room);
+  }
+
+  app.post('/api/chess/challenges/:challengeId/accept', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const challenge = db.chessChallenges.find((c) => c.id === req.params.challengeId);
+    if (!challenge) {
+      res.status(404).json({ error: 'التحدي غير موجود.' });
+      return;
+    }
+    if (challenge.kind !== 'open_1v1') {
+      res.status(400).json({ error: 'هذا التحدي مخصص للعب الفردي ضد الذكاء الاصطناعي.' });
+      return;
+    }
+    if (challenge.status !== 'open') {
+      res.status(409).json({ error: 'تم قبول هذا التحدي بالفعل.' });
+      return;
+    }
+    if (challenge.creatorId === me.id) {
+      res.status(400).json({ error: 'لا يمكنك قبول تحدٍّ أنشأته بنفسك — انتظر منافساً آخر.' });
+      return;
+    }
+
+    const creator = db.users.find((u) => u.id === challenge.creatorId);
+    if (!creator) {
+      res.status(404).json({ error: 'منشئ التحدي غير موجود.' });
+      return;
+    }
+
+    const room: BoardRoomInternal = {
+      id: `broom_${crypto.randomUUID().slice(0, 8)}`,
+      code: generateBoardCode(),
+      hostUserId: creator.id,
+      gameKind: 'chess',
+      maxPlayers: 2,
+      fillBots: false,
+      difficulty: challenge.difficulty,
+      chessTimeSec: challenge.timeControlSec,
+      status: 'lobby',
+      winnerLabel: '',
+      challengeId: challenge.id,
+      seats: buildBoardSeats(creator, false, [
+        { userId: creator.id, name: creator.fullName, avatarUrl: creator.avatarUrl, connected: true },
+        { userId: me.id, name: me.fullName, avatarUrl: me.avatarUrl, connected: true },
+      ]),
+      voiceUserIds: new Set<string>(),
+      clockTimer: null,
+      botTimer: null,
+    };
+
+    boardRooms.set(room.id, room);
+    challenge.status = 'active';
+    challenge.acceptedByUserId = me.id;
+    challenge.roomId = room.id;
+    challenge.roomCode = room.code;
+    persist();
+    broadcastAll({ type: 'chess_challenge:updated', challenge });
+    startBoardMatch(room);
+
+    res.json({
+      challenge,
+      room: serializeBoardRoomForViewer(room),
+    });
+  });
+
+  app.get('/api/board/rooms', requireAuth, (_req: AuthedRequest, res) => {
+    const rooms = Array.from(boardRooms.values()).map((r) => serializeBoardRoomForViewer(r));
+    res.json({ rooms });
+  });
+
+  app.post('/api/board/rooms', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const { fillBots, difficulty, chessTimeSec } = req.body as {
+      gameKind?: BoardGameKind;
+      fillBots?: boolean;
+      difficulty?: GameDifficulty;
+      chessTimeSec?: number;
+    };
+
+    const safeBots = fillBots !== false;
+    const safeDiff: GameDifficulty =
+      difficulty === 'easy' || difficulty === 'hard' ? difficulty : 'medium';
+    const safeTime =
+      typeof chessTimeSec === 'number' && Number.isFinite(chessTimeSec)
+        ? Math.max(0, Math.min(7200, Math.round(chessTimeSec)))
+        : 0;
+
+    for (const [rid, existing] of boardRooms.entries()) {
+      const idx = existing.seats.findIndex((s) => s.userId === me.id && !s.isBot);
+      if (idx !== -1 && (existing.status === 'lobby' || existing.status === 'finished')) {
+        existing.seats.splice(idx, 1);
+        existing.voiceUserIds.delete(me.id);
+        const rem = existing.seats.filter((s) => !s.isBot && s.userId);
+        if (rem.length === 0) {
+          stopBoardTimers(existing);
+          boardRooms.delete(rid);
+        }
+      }
+    }
+
+    const room: BoardRoomInternal = {
+      id: `broom_${crypto.randomUUID().slice(0, 8)}`,
+      code: generateBoardCode(),
+      hostUserId: me.id,
+      gameKind: 'chess',
+      maxPlayers: 2,
+      fillBots: safeBots,
+      difficulty: safeDiff,
+      chessTimeSec: safeTime,
+      status: 'lobby',
+      winnerLabel: '',
+      seats: buildBoardSeats(me, safeBots),
+      voiceUserIds: new Set<string>(),
+      clockTimer: null,
+      botTimer: null,
+    };
+
+    boardRooms.set(room.id, room);
+    broadcastBoardRoomsList();
+    res.status(201).json({ room: serializeBoardRoomForViewer(room) });
+  });
+
+  app.post('/api/board/rooms/join', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const { code, roomId } = req.body as { code?: string; roomId?: string };
+    const cleanCode = (code || '').trim().toUpperCase();
+
+    const room = roomId
+      ? boardRooms.get(roomId)
+      : Array.from(boardRooms.values()).find((r) => r.code === cleanCode);
+
+    if (!room) {
+      res.status(404).json({ error: 'لم يتم العثور على غرفة بهذا الكود.' });
+      return;
+    }
+
+    const alreadySeat = room.seats.find((s) => s.userId === me.id);
+    if (alreadySeat) {
+      alreadySeat.connected = true;
+      broadcastBoardRoom(room);
+      res.json({ room: serializeBoardRoomForViewer(room) });
+      return;
+    }
+
+    if (room.status !== 'lobby' && room.status !== 'finished') {
+      res.status(409).json({ error: 'المباراة جارية حالياً في هذه الغرفة.' });
+      return;
+    }
+
+    const humanCount = room.seats.filter((s) => !s.isBot).length;
+    if (humanCount >= 2) {
+      res.status(409).json({ error: 'الغرفة مكتملة العدد حالياً.' });
+      return;
+    }
+
+    const botIdx = room.seats.findIndex((s) => s.isBot);
+    if (botIdx !== -1) {
+      room.seats[botIdx] = {
+        ...room.seats[botIdx],
+        userId: me.id,
+        name: me.fullName,
+        avatarUrl: me.avatarUrl,
+        isBot: false,
+        connected: true,
+      };
+    } else {
+      const slot = room.seats.length;
+      room.seats.push({
+        slot,
+        userId: me.id,
+        name: me.fullName,
+        avatarUrl: me.avatarUrl,
+        isBot: false,
+        team: slot,
+        connected: true,
+      });
+    }
+
+    broadcastBoardRoom(room);
+    broadcastBoardRoomsList();
+    res.json({ room: serializeBoardRoomForViewer(room) });
+  });
+
+  app.post('/api/board/rooms/:roomId/config', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const room = boardRooms.get(req.params.roomId);
+    if (!room) {
+      res.status(404).json({ error: 'الغرفة غير موجودة.' });
+      return;
+    }
+    if (room.hostUserId !== me.id) {
+      res.status(403).json({ error: 'فقط منشئ الغرفة يعدّل الإعدادات.' });
+      return;
+    }
+    if (room.status === 'playing') {
+      res.status(409).json({ error: 'لا يمكن التعديل أثناء اللعب.' });
+      return;
+    }
+
+    const { fillBots, difficulty, chessTimeSec } = req.body as {
+      fillBots?: boolean;
+      difficulty?: GameDifficulty;
+      chessTimeSec?: number;
+    };
+
+    const existingHumans = room.seats
+      .filter((s) => !s.isBot && s.userId)
+      .map((s) => ({
+        userId: s.userId!,
+        name: s.name,
+        avatarUrl: s.avatarUrl,
+        connected: s.connected,
+      }));
+
+    room.fillBots = typeof fillBots === 'boolean' ? fillBots : room.fillBots;
+    room.difficulty =
+      difficulty === 'easy' || difficulty === 'hard' || difficulty === 'medium'
+        ? difficulty
+        : room.difficulty;
+    if (typeof chessTimeSec === 'number' && Number.isFinite(chessTimeSec)) {
+      room.chessTimeSec = Math.max(0, Math.min(7200, Math.round(chessTimeSec)));
+    }
+    room.seats = buildBoardSeats(me, room.fillBots, existingHumans);
+
+    broadcastBoardRoom(room);
+    broadcastBoardRoomsList();
+    res.json({ room: serializeBoardRoomForViewer(room) });
+  });
+
+  app.post('/api/board/rooms/:roomId/start', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const room = boardRooms.get(req.params.roomId);
+    if (!room) {
+      res.status(404).json({ error: 'الغرفة غير موجودة.' });
+      return;
+    }
+    if (room.hostUserId !== me.id) {
+      res.status(403).json({ error: 'فقط قائد الغرفة يبدأ المباراة.' });
+      return;
+    }
+    if (room.seats.length < 2) {
+      res.status(400).json({
+        error: 'الغرفة تحتاج لاعبين أو تفعيل البوت لإكمال المقعد الثاني.',
+      });
+      return;
+    }
+    startBoardMatch(room);
+    res.json({ room: serializeBoardRoomForViewer(room) });
+  });
+
+  app.post('/api/board/rooms/:roomId/leave', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const room = boardRooms.get(req.params.roomId);
+    if (!room) {
+      res.json({ ok: true });
+      return;
+    }
+
+    const seatIdx = room.seats.findIndex((s) => s.userId === me.id);
+    room.voiceUserIds.delete(me.id);
+    if (seatIdx !== -1) {
+      if (room.status === 'playing' && room.fillBots) {
+        room.seats[seatIdx] = {
+          ...room.seats[seatIdx],
+          userId: null,
+          name: `بوت ${seatIdx === 0 ? 'الأبيض' : 'الأسود'}`,
+          avatarUrl: undefined,
+          isBot: true,
+        };
+      } else {
+        room.seats.splice(seatIdx, 1);
+      }
+    }
+
+    const remHumans = room.seats.filter((s) => !s.isBot && s.userId);
+    if (remHumans.length === 0) {
+      stopBoardTimers(room);
+      boardRooms.delete(room.id);
+      broadcastBoardRoomsList();
+      res.json({ ok: true });
+      return;
+    }
+
+    if (room.hostUserId === me.id) {
+      room.hostUserId = remHumans[0].userId!;
+    }
+    broadcastBoardRoom(room);
+    broadcastBoardRoomsList();
+    scheduleBoardBotTurnIfNeeded(room);
+    res.json({ ok: true });
+  });
+
+  // ================== GRAP AI ASSISTANT ROUTE (مساعد التطبيق والمقارنة) ==================
+
+  const GRAP_AI_SYSTEM_PROMPT = `أنت "Grap AI"، المساعد الرسمي الذكي داخل تطبيق "inwhatgrap".
+مهمتك مساعدة المستخدمين باللغة العربية الواضحة والودودة في ثلاثة أمور رئيسية:
+1. شرح كيفية استخدام كل ميزات تطبيق inwhatgrap خطوة بخطوة.
+2. تقديم مقارنة صادقة ومنظمة بين inwhatgrap والتطبيقات الشهيرة الأخرى (إنستغرام، واتساب، سناب شات، كانفا).
+3. الإجابة عن أي سؤال يخص التطبيق أو كيفية الاستفادة من أقسامه.
+
+معلومات دقيقة عن أقسام ومزايا تطبيق inwhatgrap الحالية:
+- الرئيسية (Feed) والقصص (Stories) والبحث الشامل: نشر الصور والفيديوهات والبطاقات النصية، شريط بحث سريع عن الأعضاء والمنشورات والقروبات، التفاعل بالإعجاب والتعليق والحفظ، وقصص 24 ساعة في أعلى الصفحة.
+- الريلز (Reels): تصفح مقاطع الريلز عمودياً بتقليب سلس يشبه إنستغرام مع مساحة فيديو موسّعة، زر إظهار كامل أبعاد الفيديو، التكبير، ووضع ملء الشاشة.
+- الدردشة والمكالمات المجانية (Chats & Calls): محادثات خاصة وقروبات جماعية مع إمكانية إضافة/إزالة الأعضاء، إرسال رسائل نصية وصوتية وصور وفيديو، ومكالمات صوتية وفيديو مجانية عبر WebRTC، وإشعارات فورية.
+- نظام ستريك سناب شات (Snap Streaks): زر الكاميرا/ستريك داخل الدردشة لتصوير لقطة مباشرة أو من الجهاز؛ يزيد عداد السناب (+1)، وعند تبادل الصور يومياً بين صديقين يزداد عداد الستريك المشترك، وإذا مر يوم كامل دون تفاعل يعود للصفر. يمكن للمدير تعديل عداد الستريك عند الحاجة.
+- التحديات (Challenges): يطلق المدير تحديات بجوائز وشروط، يشارك الأعضاء بالصور/الفيديو/النصوص ويتفاعلون بالإعجاب، ثم يختار المدير الفائز ويمنحه مكافأة نقاط سناب.
+- استوديو التصاميم (مثل كانفا - Design Studio): تصميم الصور والمنشورات، تصميم مقاطع فيديو متحركة وتصديرها بصيغة WebM، وإنشاء عروض تقديمية متعددة الشرائح حتى 20 شريحة يدوياً أو عبر ميزة الذكاء الاصطناعي (إنشاء عرض بالـ AI) بمجرد كتابة الموضوع، مع وضع العرض الكامل وتصديرها بصيغة PDF أو Word (.docx) أو صور PNG والنشر المباشر داخل التطبيق.
+- ساحة الشطرنج (Chess Arena): مخصصة للعبة الشطرنج الفردي 1v1 بالكامل (ضد الذكاء الاصطناعي سهل/متوسط/صعب، أو مع صديق على نفس الجهاز، أو أونلاين برمز الغرفة وبوضع ملء الشاشة)، بالإضافة إلى مسابقات المراكز الأولى (الأول والثاني والثالث) وتحديات الشطرنج ولوحة المتصدرين.
+- خانة أخبار عُمان (Oman News): متابعة حية ومحدثة لجميع أخبار سلطنة عُمان بما في ذلك الإجازات الرسمية، والأخبار الاقتصادية، والاجتماعية، والثقافية، والسياسية، والرياضية مع مصادر موثقة وإمكانية مشاركة الخبر في الرئيسية.
+- الحساب والأمان والنسخ الاحتياطي: يظهر تاريخ إنشاء كل حساب في الملف الشخصي، ويمكن لأي مستخدم الإبلاغ أو طلب حظر أي حساب مزعج مع كتابة السبب ليصل فوراً برسالة مباشرة لإدارة التطبيق، كما يمكن حفظ واستعادة نسخة احتياطية من الحساب.
+
+مقارنة inwhatgrap مع التطبيقات الأخرى:
+- مقابل إنستغرام (Instagram): inwhatgrap يجمع المنشورات والريلز والقصص لكنه يضيف مكالمات جماعية وخاصة، ستريك يومي، استوديو تصاميم مدمج، ألعاب ذكاء اصطناعي، وتحديات بجوائز بدون إعلانات.
+- مقابل واتساب (WhatsApp): inwhatgrap يوفر دردشات فورية وقروبات ومكالمات صوتية وفيديو لكنه يدمج معها خلاصة اجتماعية، ريلز، ستريك الأصدقاء، ألعاباً، واستوديو تصاميم.
+- مقابل سناب شات (Snapchat): inwhatgrap يدعم الستريك اليومي وكاميرا السناب والقصص 24س، مع الاحتفاظ بالمنشورات الدائمة، القروبات، الألعاب، والعروض التقديمية.
+- مقابل كانفا (Canva): في inwhatgrap لا تحتاج لمغادرة التطبيق لتصميم صورة أو مقطع أو عرض تقديمي ثم إعادة رفعه؛ كل شيء متكامل في مكان واحد مع تصدير PDF/Word ونشر فوري.
+
+أجب باختصار منظم ونقاط واضحة ومباشرة دون حشو.`;
+
+  app.post('/api/grap-ai/chat', requireAuth, async (req: AuthedRequest, res) => {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'مفتاح Gemini API (GEMINI_API_KEY) غير مضبوط حالياً في Settings > Secrets. يمكنك تصفح دليل التطبيق والمقارنة في التبويبات أعلاه.',
+      });
+      return;
+    }
+
+    const { message, history } = req.body as {
+      message?: string;
+      history?: Array<{ role?: string; text?: string }>;
+    };
+    const cleanMsg = typeof message === 'string' ? message.trim().slice(0, 2000) : '';
+    if (!cleanMsg) {
+      res.status(400).json({ error: 'يرجى كتابة سؤالك أولاً.' });
+      return;
+    }
+
+    const safeHistory = Array.isArray(history)
+      ? history
+          .filter(
+            (h) =>
+              h &&
+              (h.role === 'user' || h.role === 'model') &&
+              typeof h.text === 'string' &&
+              h.text.trim().length > 0
+          )
+          .slice(-10)
+      : [];
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const contents = [
+        ...safeHistory.map((h) => ({
+          role: h.role === 'model' ? 'model' : 'user',
+          parts: [{ text: String(h.text).slice(0, 2000) }],
+        })),
+        {
+          role: 'user',
+          parts: [{ text: cleanMsg }],
+        },
+      ];
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents,
+        config: {
+          systemInstruction: GRAP_AI_SYSTEM_PROMPT,
+        },
+      });
+
+      const reply = (response.text || '').trim();
+      if (!reply) {
+        res.status(502).json({ error: 'لم يتمكن Grap AI من توليد إجابة، حاول إعادة صياغة سؤالك.' });
+        return;
+      }
+
+      res.json({ reply });
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      const status = Number(err?.status || err?.code || 0);
+      if (status === 400 || status === 403 || msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED')) {
+        res.status(403).json({
+          error: 'مفتاح Gemini API غير صالح أو مرفوض؛ يرجى التحقق منه في Settings > Secrets.',
+        });
+        return;
+      }
+      if (status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error: 'تم تجاوز حد الطلبات المؤقت لخدمة الذكاء الاصطناعي، يرجى المحاولة بعد قليل.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error: 'تعذر الاتصال بخدمة Grap AI حالياً، يرجى المحاولة مجدداً.',
+      });
+    }
+  });
+
+  // ================== AI PRESENTATION GENERATOR ROUTE (إنشاء عروض تقديمية بالـ AI) ==================
+
+  app.post('/api/studio/ai-presentation', requireAuth, async (req: AuthedRequest, res) => {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'مفتاح Gemini API (GEMINI_API_KEY) غير مضبوط حالياً في Settings > Secrets. يرجى إضافته لتفعيل إنشاء العروض بالذكاء الاصطناعي.',
+      });
+      return;
+    }
+
+    const { topic, slideCount, style, audience } = req.body as {
+      topic?: string;
+      slideCount?: number;
+      style?: 'modern' | 'academic' | 'vibrant' | 'emerald';
+      audience?: string;
+    };
+
+    const cleanTopic = typeof topic === 'string' ? topic.trim().slice(0, 400) : '';
+    if (cleanTopic.length < 2) {
+      res.status(400).json({ error: 'يرجى كتابة موضوع العرض التقديمي أولاً.' });
+      return;
+    }
+
+    const count =
+      typeof slideCount === 'number' && Number.isFinite(slideCount)
+        ? Math.max(3, Math.min(20, Math.round(slideCount)))
+        : 5;
+    const styleKey =
+      style === 'academic' || style === 'vibrant' || style === 'emerald' ? style : 'modern';
+    const cleanAudience = typeof audience === 'string' ? audience.trim().slice(0, 200) : '';
+
+    const paletteMap = {
+      modern: {
+        coverBg1: '#0f172a',
+        coverBg2: '#1e293b',
+        bodyBg1: '#f8fafc',
+        bodyBg2: '#e2e8f0',
+        bodyText: '#0f172a',
+        accent: '#10b981',
+        cardBg: '#0f172a',
+        cardText: '#ffffff',
+        altCardBg: '#fde68a',
+        altCardText: '#0f172a',
+      },
+      academic: {
+        coverBg1: '#1e3a8a',
+        coverBg2: '#0f172a',
+        bodyBg1: '#ffffff',
+        bodyBg2: '#f1f5f9',
+        bodyText: '#0f172a',
+        accent: '#2563eb',
+        cardBg: '#eff6ff',
+        cardText: '#1e3a8a',
+        altCardBg: '#dbeafe',
+        altCardText: '#0f172a',
+      },
+      vibrant: {
+        coverBg1: '#be123c',
+        coverBg2: '#f59e0b',
+        bodyBg1: '#18181b',
+        bodyBg2: '#27272a',
+        bodyText: '#ffffff',
+        accent: '#fbbf24',
+        cardBg: '#27272a',
+        cardText: '#ffffff',
+        altCardBg: '#f59e0b',
+        altCardText: '#0f172a',
+      },
+      emerald: {
+        coverBg1: '#064e3b',
+        coverBg2: '#0f766e',
+        bodyBg1: '#ecfdf5',
+        bodyBg2: '#d1fae5',
+        bodyText: '#064e3b',
+        accent: '#059669',
+        cardBg: '#065f46',
+        cardText: '#ffffff',
+        altCardBg: '#ffffff',
+        altCardText: '#064e3b',
+      },
+    } as const;
+    const palette = paletteMap[styleKey];
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const prompt = `صمم عرضاً تقديمياً احترافياً من ${count} شريحة بالضبط باللغة العربية الواضحة (أو بلغة الموضوع إذا كُتب بالإنجليزية) حول الموضوع التالي:
+"${cleanTopic}"
+${cleanAudience ? `الجمهور المستهدف / السياق: ${cleanAudience}` : ''}
+
+القواعد:
+- أنشئ ${count} شريحة كاملة داخل مصفوفة slides.
+- الشريحة الأولى من نوع "cover" (غلاف جذاب بعنوان رئيسي وعنوان فرعي).
+- الشرائح الوسطى متنوعة بين "cards" (نقطتان أو 3 بطاقات متوازنة) و"bullets" (نقاط مختصرة واضحة) و"highlight" (حقيقة بارزة أو اقتباس مهم).
+- الشريحة الأخيرة من نوع "closing" (ملخص ختامي وشكر).
+- اجعل النصوص مركزة ومقروءة على الشرائح (العنوان 4-8 كلمات، وكل نقطة 5-14 كلمة؛ نقطتان أو ثلاث كحد أقصى لكل شريحة).`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          maxOutputTokens: 8192,
+          systemInstruction:
+            'أنت مصمم عروض تقديمية خبير. أخرج JSON مطابقاً للمخطط المطلوب فقط بدون أي نص إضافي.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              deckTitle: { type: Type.STRING },
+              slides: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    slideName: { type: Type.STRING },
+                    layout: { type: Type.STRING },
+                    heading: { type: Type.STRING },
+                    subtitle: { type: Type.STRING },
+                    badge: { type: Type.STRING },
+                    points: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                  },
+                  required: ['slideName', 'layout', 'heading', 'points'],
+                },
+              },
+            },
+            required: ['deckTitle', 'slides'],
+          },
+        },
+      });
+
+      const rawText = (response.text || '').trim();
+      let parsed: {
+        deckTitle?: string;
+        slides?: Array<{
+          slideName?: string;
+          layout?: string;
+          heading?: string;
+          subtitle?: string;
+          badge?: string;
+          points?: string[];
+        }>;
+      };
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        res.status(502).json({ error: 'تعذر قراءة استجابة الذكاء الاصطناعي، يرجى المحاولة مرة أخرى.' });
+        return;
+      }
+
+      const rawSlides = Array.isArray(parsed.slides) ? parsed.slides.slice(0, 20) : [];
+      if (rawSlides.length === 0) {
+        res.status(502).json({ error: 'لم يتمكن الذكاء الاصطناعي من توليد شرائح صالحة، حاول صياغة الموضوع بوضوح أكبر.' });
+        return;
+      }
+
+      const now = Date.now();
+      const slides = rawSlides.map((raw, idx) => {
+        const isFirst = idx === 0;
+        const isLast = idx === rawSlides.length - 1 && rawSlides.length > 1;
+        const layout = isFirst
+          ? 'cover'
+          : isLast
+            ? 'closing'
+            : raw.layout === 'cards' || raw.layout === 'highlight' || raw.layout === 'bullets'
+              ? raw.layout
+              : idx % 2 === 1
+                ? 'cards'
+                : 'bullets';
+
+        const heading = String(raw.heading || `الشريحة ${idx + 1}`).trim().slice(0, 120);
+        const subtitle = String(raw.subtitle || '').trim().slice(0, 180);
+        const badge = String(raw.badge || '').trim().slice(0, 60);
+        const points = (Array.isArray(raw.points) ? raw.points : [])
+          .map((p) => String(p || '').trim().slice(0, 220))
+          .filter(Boolean)
+          .slice(0, 3);
+        const slideName = String(raw.slideName || `${idx + 1}. ${heading.slice(0, 24)}`).trim();
+
+        const elements: Array<Record<string, unknown>> = [];
+        const uid = (tag: string) => `el_${now}_${idx}_${tag}`;
+
+        if (layout === 'cover') {
+          elements.push(
+            {
+              id: uid('orb'),
+              type: 'shape',
+              shapeKind: 'circle',
+              x: -10,
+              y: -15,
+              w: 40,
+              h: 70,
+              color: palette.accent,
+              opacity: 0.16,
+              borderRadius: 999,
+            },
+            {
+              id: uid('bar'),
+              type: 'shape',
+              shapeKind: 'rect',
+              x: 78,
+              y: 22,
+              w: 14,
+              h: 2.5,
+              color: palette.accent,
+              opacity: 1,
+              borderRadius: 8,
+            },
+            {
+              id: uid('title'),
+              type: 'text',
+              x: 8,
+              y: 28,
+              w: 84,
+              h: 28,
+              text: heading,
+              fontSize: 70,
+              fontWeight: '700',
+              color: '#ffffff',
+              textAlign: 'right',
+              opacity: 1,
+            },
+            {
+              id: uid('sub'),
+              type: 'text',
+              x: 12,
+              y: 59,
+              w: 80,
+              h: 16,
+              text: subtitle || points[0] || parsed.deckTitle || cleanTopic,
+              fontSize: 34,
+              fontWeight: '400',
+              color: '#cbd5e1',
+              textAlign: 'right',
+              opacity: 0.95,
+            }
+          );
+          if (badge) {
+            elements.push({
+              id: uid('badge'),
+              type: 'text',
+              x: 62,
+              y: 79,
+              w: 30,
+              h: 9,
+              text: badge,
+              fontSize: 26,
+              fontWeight: '700',
+              color: '#0f172a',
+              bgColor: '#fbbf24',
+              borderRadius: 16,
+              textAlign: 'center',
+              opacity: 1,
+            });
+          }
+          return {
+            id: `sl_${now}_${idx}`,
+            name: slideName,
+            bgType: 'gradient',
+            bgColor1: palette.coverBg1,
+            bgColor2: palette.coverBg2,
+            motion: 'zoom',
+            durationSec: 3,
+            elements,
+          };
+        }
+
+        if (layout === 'closing') {
+          elements.push(
+            {
+              id: uid('card'),
+              type: 'shape',
+              shapeKind: 'rect',
+              x: 10,
+              y: 16,
+              w: 80,
+              h: 68,
+              color: '#ffffff',
+              opacity: 0.1,
+              borderRadius: 36,
+            },
+            {
+              id: uid('title'),
+              type: 'text',
+              x: 14,
+              y: 26,
+              w: 72,
+              h: 24,
+              text: heading,
+              fontSize: 66,
+              fontWeight: '700',
+              color: '#ffffff',
+              textAlign: 'center',
+              opacity: 1,
+            },
+            {
+              id: uid('sub'),
+              type: 'text',
+              x: 16,
+              y: 54,
+              w: 68,
+              h: 20,
+              text: subtitle || points[0] || 'شكراً لحسن متابعتكم',
+              fontSize: 34,
+              fontWeight: '400',
+              color: '#e2e8f0',
+              textAlign: 'center',
+              opacity: 0.95,
+            }
+          );
+          return {
+            id: `sl_${now}_${idx}`,
+            name: slideName,
+            bgType: 'gradient',
+            bgColor1: palette.coverBg2,
+            bgColor2: palette.accent,
+            motion: 'pulse',
+            durationSec: 3,
+            elements,
+          };
+        }
+
+        if (layout === 'highlight') {
+          elements.push(
+            {
+              id: uid('hdr'),
+              type: 'text',
+              x: 8,
+              y: 12,
+              w: 84,
+              h: 14,
+              text: heading,
+              fontSize: 52,
+              fontWeight: '700',
+              color: palette.bodyText,
+              textAlign: 'right',
+              opacity: 1,
+            },
+            {
+              id: uid('box'),
+              type: 'text',
+              x: 8,
+              y: 32,
+              w: 84,
+              h: 46,
+              text: points.join('\n• ') ? `• ${points.join('\n• ')}` : subtitle || heading,
+              fontSize: 38,
+              fontWeight: '700',
+              color: palette.cardText,
+              bgColor: palette.cardBg,
+              borderRadius: 28,
+              textAlign: 'right',
+              opacity: 1,
+            }
+          );
+          return {
+            id: `sl_${now}_${idx}`,
+            name: slideName,
+            bgType: 'solid',
+            bgColor1: palette.bodyBg1,
+            bgColor2: palette.bodyBg2,
+            motion: 'slide',
+            durationSec: 3,
+            elements,
+          };
+        }
+
+        if (layout === 'cards') {
+          elements.push({
+            id: uid('hdr'),
+            type: 'text',
+            x: 8,
+            y: 10,
+            w: 84,
+            h: 15,
+            text: heading,
+            fontSize: 54,
+            fontWeight: '700',
+            color: palette.bodyText,
+            textAlign: 'right',
+            opacity: 1,
+          });
+          const cards = points.length > 0 ? points.slice(0, 2) : [subtitle || heading];
+          if (cards.length === 1) {
+            elements.push({
+              id: uid('c1'),
+              type: 'text',
+              x: 8,
+              y: 32,
+              w: 84,
+              h: 50,
+              text: cards[0],
+              fontSize: 36,
+              fontWeight: '700',
+              color: palette.cardText,
+              bgColor: palette.cardBg,
+              borderRadius: 24,
+              textAlign: 'right',
+              opacity: 1,
+            });
+          } else {
+            elements.push(
+              {
+                id: uid('c1'),
+                type: 'text',
+                x: 52,
+                y: 31,
+                w: 40,
+                h: 52,
+                text: `01. ${cards[0]}`,
+                fontSize: 32,
+                fontWeight: '700',
+                color: palette.cardText,
+                bgColor: palette.cardBg,
+                borderRadius: 24,
+                textAlign: 'right',
+                opacity: 1,
+              },
+              {
+                id: uid('c2'),
+                type: 'text',
+                x: 8,
+                y: 31,
+                w: 40,
+                h: 52,
+                text: `02. ${cards[1]}`,
+                fontSize: 32,
+                fontWeight: '700',
+                color: palette.altCardText,
+                bgColor: palette.altCardBg,
+                borderRadius: 24,
+                textAlign: 'right',
+                opacity: 1,
+              }
+            );
+          }
+          return {
+            id: `sl_${now}_${idx}`,
+            name: slideName,
+            bgType: 'solid',
+            bgColor1: palette.bodyBg1,
+            bgColor2: palette.bodyBg2,
+            motion: 'slide',
+            durationSec: 3,
+            elements,
+          };
+        }
+
+        // Default 'bullets' layout
+        elements.push(
+          {
+            id: uid('bar'),
+            type: 'shape',
+            shapeKind: 'rect',
+            x: 84,
+            y: 12,
+            w: 8,
+            h: 2,
+            color: palette.accent,
+            opacity: 1,
+            borderRadius: 6,
+          },
+          {
+            id: uid('hdr'),
+            type: 'text',
+            x: 8,
+            y: 16,
+            w: 84,
+            h: 15,
+            text: heading,
+            fontSize: 54,
+            fontWeight: '700',
+            color: palette.bodyText,
+            textAlign: 'right',
+            opacity: 1,
+          }
+        );
+
+        const list = points.length > 0 ? points : [subtitle || 'نقطة رئيسية في هذا المحور'];
+        list.forEach((pt, pIdx) => {
+          elements.push({
+            id: uid(`pt_${pIdx}`),
+            type: 'text',
+            x: 8,
+            y: 35 + pIdx * 19,
+            w: 84,
+            h: 15,
+            text: `• ${pt}`,
+            fontSize: 32,
+            fontWeight: '700',
+            color: pIdx === 0 ? palette.cardText : palette.bodyText,
+            bgColor: pIdx === 0 ? palette.cardBg : undefined,
+            borderRadius: 16,
+            textAlign: 'right',
+            opacity: 1,
+          });
+        });
+
+        return {
+          id: `sl_${now}_${idx}`,
+          name: slideName,
+          bgType: 'gradient',
+          bgColor1: palette.bodyBg1,
+          bgColor2: palette.bodyBg2,
+          motion: 'none',
+          durationSec: 3,
+          elements,
+        };
+      });
+
+      res.json({
+        deckTitle: (parsed.deckTitle || cleanTopic).trim(),
+        slides,
+      });
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      const status = Number(err?.status || err?.code || 0);
+      if (status === 400 || status === 403 || msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED')) {
+        res.status(403).json({
+          error: 'مفتاح Gemini API غير صالح أو مرفوض؛ يرجى التحقق منه في Settings > Secrets.',
+        });
+        return;
+      }
+      if (status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error: 'تم تجاوز حد الطلبات المؤقت لخدمة الذكاء الاصطناعي، يرجى المحاولة بعد قليل.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error: 'تعذر توليد العرض التقديمي حالياً، يرجى المحاولة مجدداً.',
+      });
+    }
+  });
+
+  // ================== OMAN NEWS ROUTES (أخبار سلطنة عُمان الشاملة) ==================
+
+  const OMAN_NEWS_VALID_CATEGORIES = new Set<StoredOmanNewsCategory>([
+    'holidays',
+    'economy',
+    'social',
+    'cultural',
+    'political',
+    'sports',
+  ]);
+
+  const omanNewsCache = new Map<
+    string,
+    {
+      expiresAt: number;
+      payload: {
+        category: string;
+        briefing: string;
+        items: Array<{
+          id: string;
+          title: string;
+          summary: string;
+          category: StoredOmanNewsCategory;
+          dateLabel: string;
+          sourceName: string;
+          sourceUrl?: string;
+        }>;
+        sources: Array<{ title: string; url: string }>;
+        fetchedAt: number;
+      };
+    }
+  >();
+
+  function decodeXmlEntities(input: string): string {
+    return input
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&#(\d+);/g, (_, dec) => {
+        const code = Number(dec);
+        return Number.isFinite(code) ? String.fromCharCode(code) : '';
+      })
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) ? String.fromCharCode(code) : '';
+      })
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function classifyOmanNewsText(
+    text: string,
+    fallback: 'all' | StoredOmanNewsCategory
+  ): StoredOmanNewsCategory {
+    if (fallback !== 'all') return fallback;
+    const t = text;
+    if (
+      /إجاز|عطلة|عطل رسم|عطلات|إجازات|إجازة|أجازة/.test(t) ||
+      (/(موعد|غرة|أيام|مناسبة).*(عيد الفطر|عيد الأضحى|رأس السنة الهجرية|المولد النبوي|الإسراء والمعراج|اليوم الوطني)/.test(
+        t
+      ) &&
+        /(إجاز|عطل|دوام|قطاع خاص|قطاع عام|تُعلن|تعلن|تحديد)/.test(t))
+    ) {
+      return 'holidays';
+    }
+    if (/منتخب|كأس|دوري|مباراة|رياض|فوز|بطولة|عمانتل|نادي|أولمبي|الجمنزياد|تنس|سباق/.test(t)) {
+      return 'sports';
+    }
+    if (/اقتصاد|فيتش|تصنيف|استثمار|نفط|غاز|بورصة|سوق مسقط|بنك|تمويل|رؤية عُمان|رؤية عمان|مالية|تجارة|شركة|صناعة|طيران|ميناء|لوجست/.test(t)) {
+      return 'economy';
+    }
+    if (/مرسوم|سلطان|خارجية|مجلس الوزراء|الشورى|الدولة|مشاورات|سياس|سفير|اتفاق|وزير|بيان مشترك/.test(t)) {
+      return 'political';
+    }
+    if (/ثقاف|تراث|يونسكو|كتاب|معرض|مهرجان|فن|مسرح|متحف|أدب|مخطوط|الرزحة|فنون/.test(t)) {
+      return 'cultural';
+    }
+    return 'social';
+  }
+
+  function formatOmanDateLabel(pubDateRaw: string): { ts: number; label: string } {
+    const parsed = Date.parse(pubDateRaw);
+    if (!Number.isFinite(parsed)) {
+      return { ts: Date.now(), label: 'حديث' };
+    }
+    const now = new Date();
+    const d = new Date(parsed);
+    const sameDay =
+      d.getUTCFullYear() === now.getUTCFullYear() &&
+      d.getUTCMonth() === now.getUTCMonth() &&
+      d.getUTCDate() === now.getUTCDate();
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const isYesterday =
+      d.getUTCFullYear() === yesterday.getUTCFullYear() &&
+      d.getUTCMonth() === yesterday.getUTCMonth() &&
+      d.getUTCDate() === yesterday.getUTCDate();
+    const timeStr = d.toLocaleTimeString('ar-OM', { hour: '2-digit', minute: '2-digit' });
+    if (sameDay) return { ts: parsed, label: `اليوم · ${timeStr}` };
+    if (isYesterday) return { ts: parsed, label: `أمس · ${timeStr}` };
+    return {
+      ts: parsed,
+      label: d.toLocaleDateString('ar-OM', { day: 'numeric', month: 'short', year: 'numeric' }),
+    };
+  }
+
+  type ParsedRssItem = {
+    id: string;
+    title: string;
+    summary: string;
+    category: StoredOmanNewsCategory;
+    dateLabel: string;
+    sourceName: string;
+    sourceUrl: string;
+    ts: number;
+  };
+
+  function resolveRssArticleUrl(rawLink: string): string {
+    if (!(rawLink.startsWith('https://') || rawLink.startsWith('http://'))) return '';
+    try {
+      const parsed = new URL(rawLink);
+      if (parsed.hostname.includes('bing.com') && parsed.pathname.includes('apiclick')) {
+        const inner = parsed.searchParams.get('url');
+        if (inner && (inner.startsWith('https://') || inner.startsWith('http://'))) {
+          return inner;
+        }
+      }
+    } catch {
+      // keep rawLink
+    }
+    return rawLink;
+  }
+
+  function parseRssXmlItems(
+    xml: string,
+    opts: {
+      defaultSourceName: string;
+      safeCat: 'all' | StoredOmanNewsCategory;
+      requireOmanMatch?: boolean;
+      matchCategoryFilter?: boolean;
+    }
+  ): ParsedRssItem[] {
+    const itemMatches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)];
+    const seenTitles = new Set<string>();
+    const results: ParsedRssItem[] = [];
+
+    for (let i = 0; i < itemMatches.length; i++) {
+      const block = itemMatches[i][1];
+      const rawTitle = decodeXmlEntities(block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '');
+      const rawLink = decodeXmlEntities(block.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '');
+      const rawDesc = decodeXmlEntities(
+        block.match(/<description>([\s\S]*?)<\/description>/)?.[1] || ''
+      );
+      const rawPubDate = decodeXmlEntities(
+        block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] || ''
+      );
+      const rawSource = decodeXmlEntities(
+        block.match(/<(?:source|News:Source)[^>]*>([\s\S]*?)<\/(?:source|News:Source)>/)?.[1] || ''
+      );
+
+      const resolvedUrl = resolveRssArticleUrl(rawLink);
+      if (!rawTitle || !resolvedUrl) continue;
+
+      const sourceName = rawSource || opts.defaultSourceName;
+      let cleanTitle = rawTitle;
+      if (rawSource && cleanTitle.endsWith(` - ${rawSource}`)) {
+        cleanTitle = cleanTitle.slice(0, -(` - ${rawSource}`.length)).trim();
+      } else if (rawSource && cleanTitle.startsWith(`${rawSource} - `)) {
+        cleanTitle = cleanTitle.slice(`${rawSource} - `.length).trim();
+      } else {
+        const dashIdx = cleanTitle.lastIndexOf(' - ');
+        if (dashIdx > 20) {
+          cleanTitle = cleanTitle.slice(0, dashIdx).trim();
+        }
+      }
+
+      const combinedText = `${cleanTitle} ${rawDesc}`;
+      if (
+        opts.requireOmanMatch &&
+        !/عمان|عُمان|مسقط|صلالة|ظفار|نزوى|صحار|السلطنة|السلطان|هيثم|نيوز عمان|news\.omm|العُمانية|العمانية/.test(
+          combinedText
+        )
+      ) {
+        continue;
+      }
+
+      const detectedCategory = classifyOmanNewsText(combinedText, 'all');
+      if (opts.matchCategoryFilter && opts.safeCat !== 'all' && detectedCategory !== opts.safeCat) {
+        continue;
+      }
+
+      const normKey = cleanTitle.slice(0, 48).toLowerCase();
+      if (seenTitles.has(normKey)) continue;
+      seenTitles.add(normKey);
+
+      const { ts, label } = formatOmanDateLabel(rawPubDate);
+      const cleanSummary =
+        rawDesc && rawDesc.length > 22 && rawDesc !== cleanTitle
+          ? rawDesc.slice(0, 320)
+          : `نشر عبر ${sourceName} (${label}) ضمن تغطية أخبار سلطنة عُمان.`;
+
+      results.push({
+        id: `om_rss_${Date.now()}_${i}`,
+        title: cleanTitle.slice(0, 180),
+        summary: cleanSummary,
+        category: opts.safeCat === 'all' ? detectedCategory : opts.matchCategoryFilter ? detectedCategory : opts.safeCat,
+        dateLabel: label,
+        sourceName: sourceName.slice(0, 80),
+        sourceUrl: resolvedUrl,
+        ts,
+      });
+    }
+
+    return results;
+  }
+
+  async function fetchSingleRssFeed(
+    url: string,
+    opts: {
+      defaultSourceName: string;
+      safeCat: 'all' | StoredOmanNewsCategory;
+      requireOmanMatch?: boolean;
+      matchCategoryFilter?: boolean;
+    }
+  ): Promise<ParsedRssItem[]> {
+    const resp = await fetch(url, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36',
+        Accept: 'application/rss+xml, application/xml, text/xml',
+      },
+      signal: AbortSignal.timeout(8500),
+    });
+    if (!resp.ok) {
+      throw new Error(`RSS HTTP ${resp.status}`);
+    }
+    const xml = await resp.text();
+    return parseRssXmlItems(xml, opts);
+  }
+
+  async function fetchOmanGoogleNewsRss(
+    rssQuery: string,
+    safeCat: 'all' | StoredOmanNewsCategory
+  ): Promise<ParsedRssItem[]> {
+    const googleUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(
+      rssQuery
+    )}&hl=ar&gl=OM&ceid=OM:ar`;
+    const bingUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(
+      rssQuery
+    )}&format=rss`;
+    const alroyaUrl = 'https://alroya.om/rss';
+
+    const tasks = [
+      fetchSingleRssFeed(bingUrl, {
+        defaultSourceName: 'رصد أخبار عُمان',
+        safeCat,
+      }),
+      fetchSingleRssFeed(googleUrl, {
+        defaultSourceName: 'مصدر إخباري عُماني',
+        safeCat,
+      }),
+      fetchSingleRssFeed(alroyaUrl, {
+        defaultSourceName: 'جريدة الرؤية العُمانية',
+        safeCat,
+        requireOmanMatch: true,
+        matchCategoryFilter: safeCat !== 'all',
+      }),
+    ];
+
+    const settled = await Promise.allSettled(tasks);
+    const merged: ParsedRssItem[] = [];
+    const seen = new Set<string>();
+
+    for (const r of settled) {
+      if (r.status !== 'fulfilled') continue;
+      for (const item of r.value) {
+        const key = item.title.slice(0, 48).toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(item);
+      }
+    }
+
+    merged.sort((a, b) => b.ts - a.ts);
+    return merged.slice(0, 12);
+  }
+
+  app.post('/api/oman-news/live', requireAuth, async (req: AuthedRequest, res) => {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const { category, query, forceRefresh } = req.body as {
+      category?: string;
+      query?: string;
+      forceRefresh?: boolean;
+    };
+
+    const safeCat: 'all' | StoredOmanNewsCategory =
+      category && OMAN_NEWS_VALID_CATEGORIES.has(category as StoredOmanNewsCategory)
+        ? (category as StoredOmanNewsCategory)
+        : 'all';
+    const cleanQuery = typeof query === 'string' ? query.trim().slice(0, 160) : '';
+    const cacheKey = `${safeCat}::${cleanQuery}`;
+
+    if (!forceRefresh) {
+      const cached = omanNewsCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        res.json(cached.payload);
+        return;
+      }
+    }
+
+    const rssQueryByCategory: Record<'all' | StoredOmanNewsCategory, string> = {
+      all: 'سلطنة عمان',
+      holidays: 'إجازة رسمية سلطنة عمان',
+      economy: 'اقتصاد سلطنة عمان',
+      social: 'سلطنة عمان المجتمع والتعليم والطقس',
+      cultural: 'ثقافة وتراث سلطنة عمان',
+      political: 'سلطنة عمان مرسوم سلطاني',
+      sports: 'رياضة منتخب سلطنة عمان',
+    };
+
+    const categoryLabelAr: Record<'all' | StoredOmanNewsCategory, string> = {
+      all: 'كل الأخبار العُمانية',
+      holidays: 'الإجازات والعطلات الرسمية في سلطنة عُمان',
+      economy: 'الأخبار الاقتصادية والمالية في سلطنة عُمان',
+      social: 'الأخبار الاجتماعية والخدمية والطقس في سلطنة عُمان',
+      cultural: 'الأخبار الثقافية والتراثية في سلطنة عُمان',
+      political: 'الأخبار السياسية والمراسيم السلطانية في سلطنة عُمان',
+      sports: 'الأخبار الرياضية والمنتخب العُماني',
+    };
+
+    const targetRssQuery = cleanQuery
+      ? /عمان|عُمان|مسقط|صلالة/.test(cleanQuery)
+        ? cleanQuery
+        : `سلطنة عمان ${cleanQuery}`
+      : rssQueryByCategory[safeCat];
+
+    let rssItems: Array<{
+      id: string;
+      title: string;
+      summary: string;
+      category: StoredOmanNewsCategory;
+      dateLabel: string;
+      sourceName: string;
+      sourceUrl: string;
+      ts: number;
+    }> = [];
+
+    try {
+      rssItems = await fetchOmanGoogleNewsRss(targetRssQuery, safeCat);
+      if (rssItems.length === 0 && cleanQuery && targetRssQuery !== cleanQuery) {
+        rssItems = await fetchOmanGoogleNewsRss(cleanQuery, safeCat);
+      }
+    } catch {
+      rssItems = [];
+    }
+
+    if (rssItems.length > 0) {
+      let briefing = cleanQuery
+        ? `أحدث النتائج الإخبارية المباشرة في سلطنة عُمان حول «${cleanQuery}» عبر المصادر الصحفية والرسمية.`
+        : `تغطية إخبارية حية لـ ${categoryLabelAr[safeCat]} — أبرز العناوين: ${rssItems
+            .slice(0, 2)
+            .map((x) => x.title)
+            .join(' • ')}.`;
+
+      const enrichedItems = rssItems.map(({ ts: _ts, ...rest }) => rest);
+
+      // Optional non-blocking Gemini summarization of the fetched live headlines
+      if (apiKey) {
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
+        const headlinesList = enrichedItems
+          .slice(0, 8)
+          .map((it, idx) => `${idx + 1}. ${it.title} [${it.sourceName} - ${it.dateLabel}]`)
+          .join('\n');
+        const aiPrompt = `أنت محرر أخبار عُماني. بناءً على هذه العناوين الحقيقية فقط (لا تخترع أي خبر خارجها):
+${headlinesList}
+
+أعد JSON بهذه البنية:
+{
+  "briefing": "موجز تحريري أنيق من سطرين بالعربية يلخص أبرز ما ورد في هذه العناوين عن سلطنة عُمان",
+  "summaries": ["شرح مختصر من جملة واحدة واضحة لكل عنوان بنفس الترتيب من 1 إلى ${Math.min(
+    8,
+    enrichedItems.length
+  )}"]
+}`;
+        for (const modelName of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
+          try {
+            const aiResp = await ai.models.generateContent({
+              model: modelName,
+              contents: aiPrompt,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    briefing: { type: Type.STRING },
+                    summaries: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                  },
+                },
+              },
+            });
+            const parsed = JSON.parse((aiResp.text || '{}').trim()) as {
+              briefing?: string;
+              summaries?: string[];
+            };
+            if (typeof parsed.briefing === 'string' && parsed.briefing.trim().length > 12) {
+              briefing = parsed.briefing.trim().slice(0, 420);
+            }
+            if (Array.isArray(parsed.summaries)) {
+              for (let i = 0; i < Math.min(enrichedItems.length, parsed.summaries.length); i++) {
+                const s = String(parsed.summaries[i] || '').trim();
+                if (s.length > 10) {
+                  enrichedItems[i].summary = s.slice(0, 400);
+                }
+              }
+            }
+            break;
+          } catch (err: any) {
+            const st = Number(err?.status || err?.code || 0);
+            const msg = String(err?.message || '');
+            if (st === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+              continue; // try next model or keep RSS summaries cleanly without failing
+            }
+            break;
+          }
+        }
+      }
+
+      const sourceMap = new Map<string, { title: string; url: string }>();
+      for (const it of enrichedItems) {
+        if (it.sourceUrl && !sourceMap.has(it.sourceUrl)) {
+          sourceMap.set(it.sourceUrl, {
+            title: `${it.sourceName}: ${it.title.slice(0, 60)}`,
+            url: it.sourceUrl,
+          });
+        }
+      }
+
+      const payload = {
+        category: safeCat,
+        briefing,
+        items: enrichedItems,
+        sources: Array.from(sourceMap.values()).slice(0, 8),
+        fetchedAt: Date.now(),
+      };
+
+      omanNewsCache.set(cacheKey, {
+        expiresAt: Date.now() + (cleanQuery ? 3 : 10) * 60 * 1000,
+        payload,
+      });
+      res.json(payload);
+      return;
+    }
+
+    // Backup: Gemini Search Grounding when RSS returned 0 items
+    if (!apiKey) {
+      res.status(502).json({
+        error: 'لم يتم العثور على أخبار مطابقة حالياً، جرّب كلمة بحث أخرى أو اختر تصنيفاً آخر.',
+      });
+      return;
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const searchTopic = cleanQuery
+      ? `أخبار سلطنة عُمان حول: "${cleanQuery}" (ضمن تصنيف: ${categoryLabelAr[safeCat]})`
+      : categoryLabelAr[safeCat];
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const prompt = `تاريخ اليوم: ${todayIso}.
+ابحث في الأخبار الحقيقية والموثوقة عن: ${searchTopic}.
+أعد النتيجة كـ JSON فقط بدون أي شرح قبله أو بعده بالبنية التالية:
+{
+  "briefing": "ملخص موجز من سطرين لأبرز المستجدات الحالية في سلطنة عُمان في هذا الجانب",
+  "items": [
+    {
+      "title": "عنوان الخبر الدقيق بالعربية",
+      "summary": "تفاصيل الخبر بشكل دقيق ومختصر (2-3 جمل)",
+      "category": "واحد فقط من: holidays | economy | social | cultural | political | sports",
+      "dateLabel": "التاريخ أو التوقيت التقريبي للخبر مثل: حديث / 2026 / ...",
+      "sourceName": "اسم المصدر مثل: وكالة الأنباء العُمانية أو جريدة عُمان أو الرؤية أو وزارة العمل"
+    }
+  ]
+}
+قدّم 6 إلى 8 أخبار متنوعة ومحدّثة ودقيقة عن سلطنة عُمان فقط.`;
+
+    let lastErr: any = null;
+    for (const modelName of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: prompt,
+          config: { tools: [{ googleSearch: {} }] },
+        });
+
+        const rawText = (response.text || '').trim();
+        const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+        const seenUrls = new Set<string>();
+        const sources: Array<{ title: string; url: string }> = [];
+        for (const ch of chunks) {
+          const uri = ch?.web?.uri;
+          const title = ch?.web?.title;
+          if (
+            typeof uri === 'string' &&
+            (uri.startsWith('https://') || uri.startsWith('http://')) &&
+            !seenUrls.has(uri)
+          ) {
+            seenUrls.add(uri);
+            sources.push({
+              title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 100) : uri,
+              url: uri,
+            });
+          }
+        }
+
+        let briefing = '';
+        let parsedItems: Array<{
+          id: string;
+          title: string;
+          summary: string;
+          category: StoredOmanNewsCategory;
+          dateLabel: string;
+          sourceName: string;
+        }> = [];
+
+        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          try {
+            const obj = JSON.parse(jsonMatch[0]) as {
+              briefing?: string;
+              items?: Array<{
+                title?: string;
+                summary?: string;
+                category?: string;
+                dateLabel?: string;
+                sourceName?: string;
+              }>;
+            };
+            if (typeof obj.briefing === 'string') {
+              briefing = obj.briefing.trim().slice(0, 500);
+            }
+            if (Array.isArray(obj.items)) {
+              parsedItems = obj.items
+                .filter((it) => it && typeof it.title === 'string' && it.title.trim())
+                .slice(0, 10)
+                .map((it, idx) => {
+                  const catRaw = String(it.category || '').trim();
+                  const itemCat: StoredOmanNewsCategory = OMAN_NEWS_VALID_CATEGORIES.has(
+                    catRaw as StoredOmanNewsCategory
+                  )
+                    ? (catRaw as StoredOmanNewsCategory)
+                    : safeCat === 'all'
+                      ? 'social'
+                      : safeCat;
+                  return {
+                    id: `om_live_${Date.now()}_${idx}`,
+                    title: String(it.title).trim().slice(0, 180),
+                    summary: String(it.summary || '').trim().slice(0, 500),
+                    category: itemCat,
+                    dateLabel: String(it.dateLabel || 'مستجد').trim().slice(0, 50),
+                    sourceName: String(it.sourceName || 'مصدر إخباري عُماني').trim().slice(0, 80),
+                  };
+                });
+            }
+          } catch {
+            // Fall through to clean text extraction
+          }
+        }
+
+        if (parsedItems.length === 0 && rawText.length > 0) {
+          const cleanedLines = rawText
+            .replace(/```json|```/g, '')
+            .split(/\n+/)
+            .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
+            .filter((l) => l.length > 15);
+          briefing = briefing || cleanedLines[0]?.slice(0, 320) || 'ملخص أخبار سلطنة عُمان';
+          parsedItems = cleanedLines.slice(0, 6).map((line, idx) => ({
+            id: `om_txt_${Date.now()}_${idx}`,
+            title: line.slice(0, 110),
+            summary: line,
+            category: safeCat === 'all' ? 'social' : safeCat,
+            dateLabel: todayIso,
+            sourceName: sources[0]?.title || 'نتائج البحث الإخباري',
+          }));
+        }
+
+        if (parsedItems.length === 0) {
+          res.status(502).json({
+            error: 'لم يتم العثور على أخبار مطابقة حالياً، حاول تحديث البحث أو تغيير التصنيف.',
+          });
+          return;
+        }
+
+        const payload = {
+          category: safeCat,
+          briefing:
+            briefing ||
+            'آخر الأخبار والمستجدات الموثقة في سلطنة عُمان عبر البحث المباشر.',
+          items: parsedItems,
+          sources: sources.slice(0, 8),
+          fetchedAt: Date.now(),
+        };
+
+        omanNewsCache.set(cacheKey, {
+          expiresAt: Date.now() + (cleanQuery ? 3 : 10) * 60 * 1000,
+          payload,
+        });
+
+        res.json(payload);
+        return;
+      } catch (err: any) {
+        lastErr = err;
+        const status = Number(err?.status || err?.code || 0);
+        const msg = String(err?.message || '');
+        if (status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+          continue;
+        }
+        break;
+      }
+    }
+
+    const msg = String(lastErr?.message || '');
+    const status = Number(lastErr?.status || lastErr?.code || 0);
+    if (status === 400 || status === 403 || msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED')) {
+      res.status(403).json({
+        error: 'مفتاح Gemini API غير صالح أو مرفوض؛ يرجى التحقق منه في Settings > Secrets.',
+      });
+      return;
+    }
+    if (status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+      res.status(429).json({
+        error: 'تم تجاوز حد الطلبات المؤقت لجلب الأخبار، يرجى المحاولة بعد قليل.',
+      });
+      return;
+    }
+    res.status(502).json({
+      error: 'تعذر جلب أخبار سلطنة عُمان الحية حالياً، يرجى المحاولة مجدداً.',
+    });
+  });
+
+  app.post('/api/oman-news/bulletins', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const { title, summary, category, sourceName, sourceUrl } = req.body as {
+      title?: string;
+      summary?: string;
+      category?: string;
+      sourceName?: string;
+      sourceUrl?: string;
+    };
+
+    const cleanTitle = (title || '').trim().slice(0, 160);
+    const cleanSummary = (summary || '').trim().slice(0, 800);
+    if (cleanTitle.length < 4 || cleanSummary.length < 6) {
+      res.status(400).json({ error: 'يرجى كتابة عنوان وتفاصيل واضحة للخبر أو التعميم.' });
+      return;
+    }
+
+    const safeCat: StoredOmanNewsCategory =
+      category && OMAN_NEWS_VALID_CATEGORIES.has(category as StoredOmanNewsCategory)
+        ? (category as StoredOmanNewsCategory)
+        : 'holidays';
+    const cleanSource = (sourceName || '').trim().slice(0, 80) || 'نشرة inwhatgrap عُمان';
+    const rawUrl = (sourceUrl || '').trim().slice(0, 300);
+    const safeUrl =
+      rawUrl && (rawUrl.startsWith('https://') || rawUrl.startsWith('http://'))
+        ? rawUrl
+        : undefined;
+
+    const bulletin: StoredOmanBulletin = {
+      id: `omb_${crypto.randomUUID().slice(0, 12)}`,
+      authorId: me.id,
+      title: cleanTitle,
+      summary: cleanSummary,
+      category: safeCat,
+      sourceName: cleanSource,
+      sourceUrl: safeUrl,
+      createdAt: Date.now(),
+    };
+    db.omanNewsBulletins.unshift(bulletin);
+    persist();
+    broadcastAll({ type: 'oman-news:bulletin_created', bulletin });
+    res.status(201).json({ bulletin });
+  });
+
+  app.delete('/api/oman-news/bulletins/:bulletinId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const target = db.omanNewsBulletins.find((b) => b.id === req.params.bulletinId);
+    if (!target) {
+      res.status(404).json({ error: 'الخبر غير موجود.' });
+      return;
+    }
+    db.omanNewsBulletins = db.omanNewsBulletins.filter((b) => b.id !== target.id);
+    persist();
+    broadcastAll({ type: 'oman-news:bulletin_deleted', bulletinId: target.id });
+    res.json({ ok: true });
+  });
+
+  // ================== AUTO-SYNC ENGINE FOR OMAN NEWS TAB (@news.omm) ==================
+
+  const OMAN_AUTO_SYNC_INTERVAL_MS = 10 * 60 * 1000;
+  let lastAiAutoSyncAt = 0;
+  let lastManualSyncAt = 0;
+  const omanAutoSyncState: {
+    running: boolean;
+    lastRunAt: number | null;
+    lastSuccessAt: number | null;
+    lastPublishedCount: number;
+    lastHolidayPublishedCount: number;
+    totalAutoPublished: number;
+    lastError: string | null;
+    intervalMinutes: number;
+    channelRef: string;
+  } = {
+    running: false,
+    lastRunAt: null,
+    lastSuccessAt: null,
+    lastPublishedCount: 0,
+    lastHolidayPublishedCount: 0,
+    totalAutoPublished: db.omanNewsBulletins.filter((b) => b.id.startsWith('omb_auto_')).length,
+    lastError: null,
+    intervalMinutes: 10,
+    channelRef: '@news.omm',
+  };
+
+  function getOmanNewsAutoStatusPayload() {
+    return {
+      accountUserId: '',
+      accountUsername: 'oman-news',
+      accountFullName: 'قسم أخبار عُمان',
+      ...omanAutoSyncState,
+      totalAutoPublished: db.omanNewsBulletins.filter((b) => b.id.startsWith('omb_auto_')).length,
+    };
+  }
+
+  function normalizeOmanTitleKey(text: string): string {
+    return text
+      .replace(/https?:\/\/\S+/g, '')
+      .replace(/[\u064B-\u065F\u0670]/g, '')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase()
+      .slice(0, 80);
+  }
+
+  interface AutoNewsCandidate {
+    title: string;
+    summary: string;
+    category: StoredOmanNewsCategory;
+    sourceName: string;
+    sourceUrl?: string;
+    ts: number;
+    priorityScore: number;
+  }
+
+  async function syncOmanNewsBulletinsOnly(opts?: {
+    includeAiSearch?: boolean;
+    manual?: boolean;
+  }): Promise<{
+    publishedCount: number;
+    holidayCount: number;
+    newPosts: StoredPost[];
+    newBulletins: StoredOmanBulletin[];
+    skippedThrottle?: boolean;
+  }> {
+    if (omanAutoSyncState.running) {
+      return {
+        publishedCount: 0,
+        holidayCount: 0,
+        newPosts: [],
+        newBulletins: [],
+        skippedThrottle: true,
+      };
+    }
+
+    const now = Date.now();
+    if (opts?.manual && now - lastManualSyncAt < 15_000) {
+      return {
+        publishedCount: 0,
+        holidayCount: 0,
+        newPosts: [],
+        newBulletins: [],
+        skippedThrottle: true,
+      };
+    }
+    if (opts?.manual) {
+      lastManualSyncAt = now;
+    }
+
+    omanAutoSyncState.running = true;
+    omanAutoSyncState.lastRunAt = now;
+    omanAutoSyncState.lastError = null;
+
+    try {
+      const candidates: AutoNewsCandidate[] = [];
+
+      const rssQueries = [
+        'إجازة رسمية سلطنة عمان',
+        'عطلة رسمية سلطنة عمان وزارة العمل',
+        'نيوز عمان news.omm سلطنة عمان',
+        'سلطنة عمان عاجل',
+      ];
+
+      const maxAgeMs = 60 * 24 * 3600 * 1000;
+      const rssResults = await Promise.allSettled([
+        fetchSingleRssFeed('https://alroya.om/rss', {
+          defaultSourceName: 'جريدة الرؤية العُمانية',
+          safeCat: 'all',
+          requireOmanMatch: true,
+        }),
+        ...rssQueries.map((q) =>
+          fetchSingleRssFeed(
+            `https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss`,
+            {
+              defaultSourceName: 'رصد أخبار عُمان',
+              safeCat: 'all',
+              requireOmanMatch: true,
+            }
+          )
+        ),
+        ...rssQueries.slice(0, 2).map((q) =>
+          fetchSingleRssFeed(
+            `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=ar&gl=OM&ceid=OM:ar`,
+            {
+              defaultSourceName: 'مصدر إخباري عُماني',
+              safeCat: 'all',
+              requireOmanMatch: true,
+            }
+          )
+        ),
+      ]);
+
+      for (let qIdx = 0; qIdx < rssResults.length; qIdx++) {
+        const res = rssResults[qIdx];
+        if (res.status !== 'fulfilled') continue;
+        for (const it of res.value) {
+          if (it.ts && now - it.ts > maxAgeMs) continue;
+          const combined = `${it.title} ${it.summary} ${it.sourceName}`;
+          const cat = classifyOmanNewsText(combined, 'all');
+          const mentionsNewsOmm = /نيوز\s*عمان|news\.omm/i.test(combined);
+          candidates.push({
+            title: it.title,
+            summary: it.summary,
+            category: cat,
+            sourceName: it.sourceName,
+            sourceUrl: it.sourceUrl,
+            ts: it.ts,
+            priorityScore:
+              (cat === 'holidays' ? 1000 : 0) + (mentionsNewsOmm ? 250 : 0) + (qIdx === 0 ? 50 : 0),
+          });
+        }
+      }
+
+      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+      const shouldRunAiSearch =
+        Boolean(apiKey) && (opts?.includeAiSearch || now - lastAiAutoSyncAt > 20 * 60 * 1000);
+
+      if (shouldRunAiSearch && apiKey) {
+        lastAiAutoSyncAt = now;
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const prompt = `تاريخ اليوم: ${todayIso}.
+ابحث عبر الويب عن أحدث الأخبار الحقيقية في سلطنة عُمان اليوم:
+1. أي قرار أو إعلان رسمي عن الإجازات والعطلات الرسمية في سلطنة عُمان (الأولوية القصوى).
+2. أي أخبار أو منشورات مفهرسة حديثاً باسم "نيوز عُمان" (news.omm) أو وكالة الأنباء العُمانية أو جريدة عُمان.
+3. أبرز الأخبار العاجلة اليوم في السلطنة.
+أعد JSON فقط بدون أي نص خارجه بهذه البنية:
+{
+  "items": [
+    {
+      "title": "عنوان الخبر الدقيق بالعربية",
+      "summary": "ملخص واضح وموثق من جملتين",
+      "category": "holidays | economy | social | cultural | political | sports",
+      "sourceName": "المصدر مثل: نيوز عُمان / وكالة الأنباء العُمانية / وزارة العمل"
+    }
+  ]
+}`;
+
+        for (const modelName of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
+          try {
+            const response = await ai.models.generateContent({
+              model: modelName,
+              contents: prompt,
+              config: { tools: [{ googleSearch: {} }] },
+            });
+            const rawText = (response.text || '').trim();
+            const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+            const firstGroundedUrl = chunks.find(
+              (c) =>
+                typeof c?.web?.uri === 'string' &&
+                (c.web.uri.startsWith('https://') || c.web.uri.startsWith('http://'))
+            )?.web?.uri;
+
+            const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+              const obj = JSON.parse(jsonMatch[0]) as {
+                items?: Array<{
+                  title?: string;
+                  summary?: string;
+                  category?: string;
+                  sourceName?: string;
+                }>;
+              };
+              if (Array.isArray(obj.items)) {
+                for (const it of obj.items.slice(0, 8)) {
+                  if (!it || typeof it.title !== 'string' || !it.title.trim()) continue;
+                  const cleanTitle = it.title.trim().slice(0, 180);
+                  const cleanSummary = String(it.summary || '').trim().slice(0, 500) || cleanTitle;
+                  const rawCat = String(it.category || '').trim();
+                  const cat: StoredOmanNewsCategory = OMAN_NEWS_VALID_CATEGORIES.has(
+                    rawCat as StoredOmanNewsCategory
+                  )
+                    ? classifyOmanNewsText(
+                        `${cleanTitle} ${cleanSummary}`,
+                        rawCat === 'holidays' ? 'holidays' : 'all'
+                      )
+                    : classifyOmanNewsText(`${cleanTitle} ${cleanSummary}`, 'all');
+                  const sourceName =
+                    String(it.sourceName || 'رصد أخبار عُمان').trim().slice(0, 80) ||
+                    'رصد أخبار عُمان';
+                  candidates.push({
+                    title: cleanTitle,
+                    summary: cleanSummary,
+                    category: cat,
+                    sourceName,
+                    sourceUrl: firstGroundedUrl,
+                    ts: now,
+                    priorityScore:
+                      (cat === 'holidays' ? 1050 : 0) +
+                      (/نيوز\s*عمان|news\.omm/i.test(`${cleanTitle} ${sourceName}`) ? 250 : 0),
+                  });
+                }
+              }
+            }
+            break;
+          } catch (err: any) {
+            const status = Number(err?.status || err?.code || 0);
+            const msg = String(err?.message || '');
+            if (status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+              continue;
+            }
+            break;
+          }
+        }
+      }
+
+      // Deduplicate strictly against already saved Oman News bulletins (never posts)
+      const existingTitleKeys = new Set<string>();
+      const existingUrls = new Set<string>();
+
+      for (const b of db.omanNewsBulletins) {
+        const key = normalizeOmanTitleKey(b.title);
+        if (key) existingTitleKeys.add(key);
+        if (b.sourceUrl) existingUrls.add(b.sourceUrl);
+      }
+
+      const uniqueFresh: AutoNewsCandidate[] = [];
+      const seenBatchKeys = new Set<string>();
+      const seenBatchShortKeys = new Set<string>();
+      const seenBatchUrls = new Set<string>();
+      const existingShortKeys = new Set(
+        Array.from(existingTitleKeys).map((k) => k.slice(0, 34))
+      );
+
+      candidates.sort((a, b) => {
+        if (b.priorityScore !== a.priorityScore) return b.priorityScore - a.priorityScore;
+        return b.ts - a.ts;
+      });
+
+      const getUrlCanonicalKey = (u?: string) => {
+        if (!u) return '';
+        try {
+          const parsed = new URL(u);
+          const parts = parsed.pathname.split('/').filter(Boolean).slice(0, 3).join('/');
+          return `${parsed.hostname}/${parts}`.toLowerCase();
+        } catch {
+          return u.toLowerCase();
+        }
+      };
+
+      const existingUrlCanonKeys = new Set(
+        Array.from(existingUrls).map((u) => getUrlCanonicalKey(u)).filter(Boolean)
+      );
+
+      for (const cand of candidates) {
+        const key = normalizeOmanTitleKey(cand.title);
+        const shortKey = key.slice(0, 34);
+        if (!key || key.length < 8) continue;
+        if (
+          seenBatchKeys.has(key) ||
+          existingTitleKeys.has(key) ||
+          (shortKey.length >= 20 && (seenBatchShortKeys.has(shortKey) || existingShortKeys.has(shortKey)))
+        ) {
+          continue;
+        }
+        const urlCanon = getUrlCanonicalKey(cand.sourceUrl);
+        if (
+          cand.sourceUrl &&
+          (existingUrls.has(cand.sourceUrl) ||
+            seenBatchUrls.has(cand.sourceUrl) ||
+            (urlCanon && existingUrlCanonKeys.has(urlCanon)) ||
+            (urlCanon && seenBatchUrls.has(urlCanon)))
+        ) {
+          continue;
+        }
+        seenBatchKeys.add(key);
+        if (shortKey.length >= 20) seenBatchShortKeys.add(shortKey);
+        if (cand.sourceUrl) seenBatchUrls.add(cand.sourceUrl);
+        if (urlCanon) seenBatchUrls.add(urlCanon);
+        uniqueFresh.push(cand);
+      }
+
+      const existingAutoCount = db.omanNewsBulletins.filter((b) => b.id.startsWith('omb_auto_')).length;
+      let toPublish: AutoNewsCandidate[];
+      if (existingAutoCount === 0) {
+        const holidayItems = uniqueFresh.filter((c) => c.category === 'holidays').slice(0, 2);
+        const holidaySet = new Set(holidayItems);
+        const generalItems = uniqueFresh.filter((c) => !holidaySet.has(c)).slice(0, 3);
+        toPublish = [...holidayItems, ...generalItems].slice(0, 5);
+      } else {
+        toPublish = uniqueFresh.slice(0, 6);
+      }
+
+      const bulletinAuthorId = db.users.find((u) => u.role === 'admin')?.id || 'system_oman_news';
+      const newBulletins: StoredOmanBulletin[] = [];
+      let holidayCount = 0;
+
+      for (let idx = 0; idx < toPublish.length; idx++) {
+        const item = toPublish[idx];
+        const ts = Date.now() - idx * 400;
+        if (item.category === 'holidays') holidayCount += 1;
+
+        const bulletin: StoredOmanBulletin = {
+          id: `omb_auto_${crypto.randomUUID().slice(0, 10)}`,
+          authorId: bulletinAuthorId,
+          title: item.title,
+          summary: item.summary,
+          category: item.category,
+          sourceName: item.sourceName,
+          sourceUrl: item.sourceUrl,
+          createdAt: ts,
+        };
+        db.omanNewsBulletins.unshift(bulletin);
+        newBulletins.push(bulletin);
+      }
+
+      const autoBulletinIdsToKeep = new Set(
+        db.omanNewsBulletins
+          .filter((b) => b.id.startsWith('omb_auto_'))
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .slice(0, 30)
+          .map((b) => b.id)
+      );
+      db.omanNewsBulletins = db.omanNewsBulletins.filter(
+        (b) => !b.id.startsWith('omb_auto_') || autoBulletinIdsToKeep.has(b.id)
+      );
+
+      omanAutoSyncState.lastSuccessAt = Date.now();
+      omanAutoSyncState.lastPublishedCount = newBulletins.length;
+      omanAutoSyncState.lastHolidayPublishedCount = holidayCount;
+      omanAutoSyncState.totalAutoPublished = db.omanNewsBulletins.filter((b) =>
+        b.id.startsWith('omb_auto_')
+      ).length;
+
+      if (newBulletins.length > 0) {
+        persist();
+        for (const bulletin of newBulletins) {
+          broadcastAll({ type: 'oman-news:bulletin_created', bulletin });
+        }
+      }
+
+      return {
+        publishedCount: newBulletins.length,
+        holidayCount,
+        newPosts: [],
+        newBulletins,
+      };
+    } catch (err: any) {
+      omanAutoSyncState.lastError = String(err?.message || 'تعذر المزامنة التلقائية للأخبار');
+      return {
+        publishedCount: 0,
+        holidayCount: 0,
+        newPosts: [],
+        newBulletins: [],
+      };
+    } finally {
+      omanAutoSyncState.running = false;
+    }
+  }
+
+  app.get('/api/oman-news/auto-status', requireAuth, (_req: AuthedRequest, res) => {
+    res.json(getOmanNewsAutoStatusPayload());
+  });
+
+  app.post('/api/oman-news/sync', requireAuth, async (_req: AuthedRequest, res) => {
+    const result = await syncOmanNewsBulletinsOnly({ includeAiSearch: true, manual: true });
+    const message = result.skippedThrottle
+      ? 'تم الفحص قبل لحظات؛ قسم أخبار عُمان محدّث بأحدث الأخبار المتاحة.'
+      : result.publishedCount > 0
+        ? result.holidayCount > 0
+          ? `تم رصد وإضافة ${result.publishedCount} خبر جديد في قسم أخبار عُمان (بينها ${result.holidayCount} عن الإجازات الرسمية).`
+          : `تم رصد وإضافة ${result.publishedCount} خبر جديد في قسم أخبار عُمان.`
+        : 'لا توجد أخبار جديدة إضافية الآن؛ قسم أخبار عُمان محدّث بأحدث الأخبار المرصودة.';
+
+    res.json({
+      publishedCount: result.publishedCount,
+      holidayCount: result.holidayCount,
+      newPosts: [],
+      newBulletins: result.newBulletins,
+      status: getOmanNewsAutoStatusPayload(),
+      message,
+    });
+  });
+
+  // Initial background sync + periodic 10-minute Oman news & holiday monitor (Oman News tab only)
+  setTimeout(() => {
+    syncOmanNewsBulletinsOnly({ includeAiSearch: true }).catch(() => {});
+  }, 4000).unref();
+
+  setInterval(() => {
+    syncOmanNewsBulletinsOnly({ includeAiSearch: false }).catch(() => {});
+  }, OMAN_AUTO_SYNC_INTERVAL_MS).unref();
 
   // Update own profile
   app.patch('/api/users/me', requireAuth, (req: AuthedRequest, res) => {
@@ -1159,6 +4506,7 @@ async function startServer(): Promise<void> {
         avatarUrl: me.avatarUrl,
         following: me.following,
         savedPosts: me.savedPosts,
+        snapCount: me.snapCount ?? 0,
         createdAt: me.createdAt,
       },
       posts: myPosts,
@@ -1225,9 +4573,12 @@ async function startServer(): Promise<void> {
       createdAt: Date.now(),
     };
     db.posts.unshift(post);
+    if (mType === 'image' || mType === 'video') {
+      recordUserSnap(me.id);
+    }
     persist();
     broadcastAll({ type: 'post:created', post });
-    res.status(201).json({ post });
+    res.status(201).json({ post, snapCount: me.snapCount ?? 0 });
   });
 
   // Like / Unlike Post
@@ -1363,9 +4714,12 @@ async function startServer(): Promise<void> {
       expiresAt: now + 24 * 3600 * 1000,
     };
     db.stories.unshift(story);
+    if (mType === 'image' || mType === 'video') {
+      recordUserSnap(me.id);
+    }
     persist();
     broadcastAll({ type: 'story:created', story });
-    res.status(201).json({ story });
+    res.status(201).json({ story, snapCount: me.snapCount ?? 0 });
   });
 
   // View Story
@@ -1606,12 +4960,18 @@ async function startServer(): Promise<void> {
             : msgKind === 'shared_post'
               ? 'مشاركة منشور'
               : cleanText.slice(0, 80);
+    let updatedStreak: StoredStreak | null = null;
+    if (msgKind === 'image' || msgKind === 'video') {
+      const partnerId =
+        conv.type === 'direct' ? conv.memberIds.find((id) => id !== me.id) : undefined;
+      updatedStreak = recordUserSnap(me.id, partnerId);
+    }
     persist();
 
     const adminIds = db.users.filter((u) => u.role === 'admin').map((u) => u.id);
     broadcastToUsers([...conv.memberIds, ...adminIds], { type: 'message:created', message });
     broadcastToUsers([...conv.memberIds, ...adminIds], { type: 'conversation:updated', conversation: conv });
-    res.status(201).json({ message });
+    res.status(201).json({ message, snapCount: me.snapCount ?? 0, streak: updatedStreak });
   });
 
   // Mark messages read
@@ -1662,10 +5022,147 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
+  // ================== REPORTS & BLOCK REQUESTS (البلاغات وطلبات الحظر لإدارة التطبيق) ==================
+
+  app.post('/api/reports', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const { targetUserId, kind, reason, contextType, contextId } = req.body as {
+      targetUserId?: string;
+      kind?: 'report' | 'block';
+      reason?: string;
+      contextType?: 'user' | 'post' | 'chat';
+      contextId?: string;
+    };
+
+    const target = db.users.find((u) => u.id === targetUserId);
+    if (!target || target.id === me.id) {
+      res.status(404).json({ error: 'الحساب المحدد غير موجود.' });
+      return;
+    }
+    if (target.role === 'admin') {
+      res.status(400).json({ error: 'لا يمكن الإبلاغ عن الحساب الرسمي لإدارة التطبيق.' });
+      return;
+    }
+
+    const cleanKind: 'report' | 'block' = kind === 'block' ? 'block' : 'report';
+    const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 600) : '';
+    if (cleanReason.length < 3) {
+      res.status(400).json({ error: 'يرجى كتابة سبب واضح (3 أحرف على الأقل).' });
+      return;
+    }
+    const cleanContext: 'user' | 'post' | 'chat' =
+      contextType === 'post' || contextType === 'chat' ? contextType : 'user';
+    const cleanContextId =
+      typeof contextId === 'string' && contextId.trim() ? contextId.trim().slice(0, 80) : undefined;
+
+    if (cleanKind === 'block') {
+      const currBlocked = Array.isArray(me.blockedUsers) ? me.blockedUsers : [];
+      if (!currBlocked.includes(target.id)) {
+        me.blockedUsers = [...currBlocked, target.id];
+      }
+    }
+
+    const now = Date.now();
+    const report: StoredModerationReport = {
+      id: `rep_${crypto.randomUUID().slice(0, 12)}`,
+      reporterId: me.id,
+      targetUserId: target.id,
+      kind: cleanKind,
+      reason: cleanReason,
+      contextType: cleanContext,
+      contextId: cleanContextId,
+      status: 'pending',
+      createdAt: now,
+    };
+
+    // Send a direct inbox message to the official Admin account with the reason
+    const adminUser = db.users.find((u) => u.role === 'admin');
+    let adminConv: StoredConversation | undefined;
+    let adminMsg: StoredMessage | undefined;
+    let convWasCreated = false;
+
+    if (adminUser && adminUser.id !== me.id) {
+      adminConv = db.conversations.find(
+        (c) =>
+          c.type === 'direct' &&
+          c.memberIds.length === 2 &&
+          c.memberIds.includes(me.id) &&
+          c.memberIds.includes(adminUser.id)
+      );
+      if (!adminConv) {
+        adminConv = {
+          id: `conv_${crypto.randomUUID().slice(0, 12)}`,
+          type: 'direct',
+          name: '',
+          avatarUrl: '',
+          creatorId: me.id,
+          adminIds: [me.id, adminUser.id],
+          memberIds: [me.id, adminUser.id],
+          createdAt: now,
+          updatedAt: now,
+        };
+        db.conversations.unshift(adminConv);
+        convWasCreated = true;
+      }
+
+      const kindTitle = cleanKind === 'block' ? '🚨 طلب حظر مستخدم' : '⚠️ بلاغ عن مستخدم';
+      const contextLabel =
+        cleanContext === 'post'
+          ? 'منشور'
+          : cleanContext === 'chat'
+            ? 'محادثة مباشرة'
+            : 'الملف الشخصي';
+      const msgText = `${kindTitle}\nالحساب المُبلَّغ عنه: ${target.fullName} (@${target.username})\nالمصدر: ${contextLabel}\nالسبب: ${cleanReason}`;
+
+      adminMsg = {
+        id: `msg_${crypto.randomUUID().slice(0, 12)}`,
+        conversationId: adminConv.id,
+        senderId: me.id,
+        kind: 'text',
+        text: msgText,
+        readBy: [me.id],
+        createdAt: now,
+      };
+      db.messages.push(adminMsg);
+      adminConv.lastMessagePreview = `${kindTitle}: ${target.fullName} — ${cleanReason.slice(0, 60)}`;
+      adminConv.lastMessageAt = now;
+      adminConv.updatedAt = now;
+      report.conversationId = adminConv.id;
+    }
+
+    db.reports.unshift(report);
+    persist();
+
+    if (adminConv && adminMsg) {
+      broadcastToUsers(adminConv.memberIds, {
+        type: convWasCreated ? 'conversation:created' : 'conversation:updated',
+        conversation: adminConv,
+      });
+      broadcastToUsers(adminConv.memberIds, {
+        type: 'message:created',
+        message: adminMsg,
+      });
+    }
+    if (adminUser) {
+      sendToUser(adminUser.id, { type: 'report:created', report });
+    }
+
+    res.status(201).json({
+      report,
+      blockedUsers: me.blockedUsers || [],
+      adminConversation: adminConv,
+      adminMessage: adminMsg,
+    });
+  });
+
   // ================== ADMIN DOMINION ROUTES (الهيمنة التامة للمدير) ==================
 
   app.get('/api/admin/overview', requireAuth, requireAdmin, (_req: AuthedRequest, res) => {
     pruneExpiredStories();
+    if (refreshStreaks()) {
+      persist();
+    }
+    const sortedReports = [...db.reports].sort((a, b) => b.createdAt - a.createdAt);
     res.json({
       stats: {
         totalUsers: db.users.length,
@@ -1677,9 +5174,137 @@ async function startServer(): Promise<void> {
         totalGroups: db.conversations.filter((c) => c.type === 'group').length,
         totalDirectChats: db.conversations.filter((c) => c.type === 'direct').length,
         totalCalls: db.calls.length,
+        activeStreaks: db.streaks.filter((s) => s.count > 0).length,
+        pendingReports: sortedReports.filter((r) => r.status === 'pending').length,
       },
       users: db.users.map((u) => sanitizeUser(u, true)),
       conversations: db.conversations,
+      streaks: db.streaks,
+      reports: sortedReports,
+    });
+  });
+
+  app.patch('/api/admin/reports/:reportId', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const report = db.reports.find((r) => r.id === req.params.reportId);
+    if (!report) {
+      res.status(404).json({ error: 'البلاغ غير موجود.' });
+      return;
+    }
+
+    const { action, adminNote } = req.body as {
+      action?: 'suspend' | 'dismiss' | 'resolve';
+      adminNote?: string;
+    };
+
+    let updatedUser: ReturnType<typeof sanitizeUser> | undefined;
+    const target = db.users.find((u) => u.id === report.targetUserId);
+
+    if (action === 'suspend' && target && target.id !== me.id) {
+      target.isSuspended = true;
+      disconnectUserSockets(target.id, 'تم إيقاف الحساب من قبل إدارة التطبيق بناءً على مراجعة البلاغات.');
+      updatedUser = sanitizeUser(target, true);
+      broadcastAll({ type: 'user:updated', user: sanitizeUser(target) });
+      report.status = 'resolved';
+      report.adminAction = 'suspended';
+    } else if (action === 'dismiss') {
+      report.status = 'dismissed';
+      report.adminAction = 'dismissed';
+    } else {
+      report.status = 'resolved';
+      report.adminAction = 'note';
+    }
+
+    if (typeof adminNote === 'string') {
+      report.adminNote = adminNote.trim().slice(0, 300);
+    }
+    report.resolvedAt = Date.now();
+    persist();
+    sendToUser(me.id, { type: 'report:updated', report });
+    res.json({ report, updatedUser });
+  });
+
+  // Admin: Boost or set friend streak days and/or user snap score
+  app.post('/api/admin/streaks/adjust', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const {
+      userAId,
+      userBId,
+      delta,
+      setCount,
+      snapUserId,
+      snapDelta,
+    } = req.body as {
+      userAId?: string;
+      userBId?: string;
+      delta?: number;
+      setCount?: number;
+      snapUserId?: string;
+      snapDelta?: number;
+    };
+
+    let updatedUser: StoredUser | null = null;
+    if (snapUserId && typeof snapDelta === 'number' && Number.isFinite(snapDelta)) {
+      const targetUser = db.users.find((u) => u.id === snapUserId);
+      if (!targetUser) {
+        res.status(404).json({ error: 'الحساب المحدد غير موجود.' });
+        return;
+      }
+      targetUser.snapCount = Math.max(0, Math.min(999999, (targetUser.snapCount ?? 0) + Math.round(snapDelta)));
+      updatedUser = targetUser;
+      broadcastAll({ type: 'user:updated', user: sanitizeUser(targetUser) });
+    }
+
+    let updatedStreak: StoredStreak | null = null;
+    if (userAId && userBId) {
+      if (userAId === userBId) {
+        res.status(400).json({ error: 'يرجى اختيار صديقين مختلفين للستريك.' });
+        return;
+      }
+      const userA = db.users.find((u) => u.id === userAId);
+      const userB = db.users.find((u) => u.id === userBId);
+      if (!userA || !userB) {
+        res.status(404).json({ error: 'أحد الحسابين غير موجود.' });
+        return;
+      }
+      const streak = getOrCreateStreak(userAId, userBId);
+      let nextCount = streak.count;
+      if (typeof setCount === 'number' && Number.isFinite(setCount)) {
+        nextCount = Math.max(0, Math.min(99999, Math.round(setCount)));
+      } else if (typeof delta === 'number' && Number.isFinite(delta)) {
+        nextCount = Math.max(0, Math.min(99999, streak.count + Math.round(delta)));
+      } else {
+        res.status(400).json({ error: 'يرجى تحديد قيمة الزيادة أو العدد الجديد.' });
+        return;
+      }
+
+      const now = Date.now();
+      const todayKey = getUtcDayKey(now);
+      streak.count = nextCount;
+      streak.lastStreakDay = nextCount > 0 ? todayKey : null;
+      if (nextCount > 0) {
+        streak.lastSnapAtByUser = { [streak.userIds[0]]: now, [streak.userIds[1]]: now };
+      } else {
+        streak.lastSnapAtByUser = {};
+      }
+      streak.updatedAt = now;
+      updatedStreak = streak;
+
+      broadcastToUsers(
+        [streak.userIds[0], streak.userIds[1], ...db.users.filter((u) => u.role === 'admin').map((u) => u.id)],
+        { type: 'streak:updated', streak }
+      );
+    }
+
+    if (!updatedUser && !updatedStreak) {
+      res.status(400).json({ error: 'طلب تعديل الستريك غير مكتمل.' });
+      return;
+    }
+
+    persist();
+    res.json({
+      ok: true,
+      streak: updatedStreak,
+      user: updatedUser ? sanitizeUser(updatedUser, true) : undefined,
     });
   });
 
@@ -1744,6 +5369,9 @@ async function startServer(): Promise<void> {
     for (const u of db.users) {
       u.followers = u.followers.filter((id) => id !== targetId);
       u.following = u.following.filter((id) => id !== targetId);
+      if (Array.isArray(u.blockedUsers)) {
+        u.blockedUsers = u.blockedUsers.filter((id) => id !== targetId);
+      }
     }
     const deletedPostIds = db.posts.filter((p) => p.authorId === targetId).map((p) => p.id);
     db.posts = db.posts.filter((p) => p.authorId !== targetId);
@@ -1764,6 +5392,33 @@ async function startServer(): Promise<void> {
       return true;
     });
     db.messages = db.messages.filter((m) => m.senderId !== targetId && !removedConvs.includes(m.conversationId));
+    db.streaks = db.streaks.filter((s) => !s.userIds.includes(targetId));
+    db.gameScores = db.gameScores.filter((g) => g.userId !== targetId);
+    db.chessChallenges = db.chessChallenges.filter((c) => c.creatorId !== targetId);
+    for (const t of db.chessTournaments) {
+      t.participantIds = t.participantIds.filter((id) => id !== targetId);
+      delete t.scoresByUser[targetId];
+    }
+    for (const r of db.reports) {
+      if (r.targetUserId === targetId && r.status === 'pending') {
+        r.status = 'resolved';
+        r.adminAction = 'deleted';
+        r.resolvedAt = Date.now();
+      }
+    }
+    for (const ch of db.challenges) {
+      ch.entries = ch.entries.filter((e) => e.authorId !== targetId);
+      ch.entries.forEach((e) => {
+        e.likes = e.likes.filter((id) => id !== targetId);
+      });
+      if (ch.winnerUserId === targetId) {
+        ch.winnerUserId = undefined;
+        ch.winnerEntryId = undefined;
+        ch.winnerNote = undefined;
+        ch.decidedAt = undefined;
+        ch.status = 'open';
+      }
+    }
     persist();
 
     disconnectUserSockets(targetId, 'تم حذف حسابك نهائياً من قبل إدارة التطبيق.');
@@ -1805,6 +5460,13 @@ async function startServer(): Promise<void> {
         conversations: db.conversations,
         messages: db.messages,
         calls: db.calls,
+        streaks: db.streaks,
+        challenges: db.challenges,
+        gameScores: db.gameScores,
+        chessTournaments: db.chessTournaments,
+        chessChallenges: db.chessChallenges,
+        reports: db.reports,
+        omanNewsBulletins: db.omanNewsBulletins,
       },
     });
   });
@@ -1830,6 +5492,7 @@ async function startServer(): Promise<void> {
     for (const raw of incoming.users) {
       if (!raw || typeof raw.id !== 'string' || typeof raw.username !== 'string') continue;
       if (raw.id === me.id || raw.contact?.toLowerCase() === getConfiguredAdminEmail()) continue;
+      if (raw.isShowcase || REMOVED_SHOWCASE_USER_IDS.has(raw.id) || raw.username.toLowerCase() === 'oman_news') continue;
       restoredUsers.push({
         id: raw.id.slice(0, 64),
         username: normalizeUsername(raw.username) || `user_${restoredUsers.length + 1}`,
@@ -1844,22 +5507,59 @@ async function startServer(): Promise<void> {
         followers: Array.isArray(raw.followers) ? raw.followers.filter((x) => typeof x === 'string') : [],
         following: Array.isArray(raw.following) ? raw.following.filter((x) => typeof x === 'string') : [],
         savedPosts: Array.isArray(raw.savedPosts) ? raw.savedPosts.filter((x) => typeof x === 'string') : [],
+        blockedUsers: Array.isArray(raw.blockedUsers)
+          ? raw.blockedUsers.filter((x) => typeof x === 'string')
+          : [],
+        snapCount: typeof raw.snapCount === 'number' && raw.snapCount >= 0 ? Math.floor(raw.snapCount) : 0,
         createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
-        isShowcase: Boolean(raw.isShowcase),
       });
     }
 
     db.users = [me, ...restoredUsers];
     db.posts = incoming.posts.filter(
-      (p) => p && typeof p.id === 'string' && typeof p.authorId === 'string' && isSafeMediaUrl(p.mediaUrl || '')
+      (p) =>
+        p &&
+        typeof p.id === 'string' &&
+        !p.id.startsWith('post_om_') &&
+        typeof p.authorId === 'string' &&
+        !REMOVED_SHOWCASE_USER_IDS.has(p.authorId) &&
+        isSafeMediaUrl(p.mediaUrl || '')
     );
     db.stories = incoming.stories.filter(
-      (s) => s && typeof s.id === 'string' && typeof s.authorId === 'string' && isSafeMediaUrl(s.mediaUrl || '')
+      (s) =>
+        s &&
+        typeof s.id === 'string' &&
+        typeof s.authorId === 'string' &&
+        !REMOVED_SHOWCASE_USER_IDS.has(s.authorId) &&
+        isSafeMediaUrl(s.mediaUrl || '')
     );
     db.conversations = incoming.conversations.filter((c) => c && typeof c.id === 'string');
     db.messages = incoming.messages.filter((m) => m && typeof m.id === 'string' && typeof m.conversationId === 'string');
     db.calls = Array.isArray(incoming.calls)
       ? incoming.calls.filter((c) => c && typeof c.id === 'string')
+      : [];
+    db.streaks = Array.isArray(incoming.streaks)
+      ? incoming.streaks.filter((s) => s && typeof s.id === 'string' && Array.isArray(s.userIds) && s.userIds.length === 2)
+      : [];
+    db.challenges = Array.isArray(incoming.challenges)
+      ? incoming.challenges.filter((c) => c && typeof c.id === 'string' && typeof c.title === 'string')
+      : [];
+    db.gameScores = Array.isArray(incoming.gameScores)
+      ? incoming.gameScores
+          .map(normalizeStoredGameScore)
+          .filter((g): g is StoredGameScore => Boolean(g))
+      : [];
+    db.chessTournaments = Array.isArray(incoming.chessTournaments)
+      ? incoming.chessTournaments.filter((t) => t && typeof t.id === 'string' && typeof t.title === 'string')
+      : createSeedChessTournaments();
+    db.chessChallenges = Array.isArray(incoming.chessChallenges)
+      ? incoming.chessChallenges.filter((c) => c && typeof c.id === 'string' && typeof c.title === 'string')
+      : createSeedChessChallenges();
+    db.reports = Array.isArray(incoming.reports)
+      ? incoming.reports.filter((r) => r && typeof r.id === 'string' && typeof r.reason === 'string')
+      : [];
+    db.omanNewsBulletins = Array.isArray(incoming.omanNewsBulletins)
+      ? incoming.omanNewsBulletins.filter((b) => b && typeof b.id === 'string' && typeof b.title === 'string')
       : [];
 
     addUserToCommunityGroup(me.id);
@@ -2018,6 +5718,92 @@ async function startServer(): Promise<void> {
           fromUserId: authedUserId,
           signal: data.signal,
         });
+        return;
+      }
+
+      // Chess Online Board Room Actions
+      if (data.type === 'board:action' && typeof data.roomId === 'string' && data.action && typeof data.action === 'object') {
+        const room = boardRooms.get(data.roomId);
+        if (!room) return;
+        const seat = room.seats.find((s) => s.userId === authedUserId && !s.isBot);
+        if (!seat) return;
+        const action = data.action as Record<string, any>;
+
+        if (action.kind === 'rematch' && room.status === 'finished') {
+          startBoardMatch(room);
+          return;
+        }
+
+        if (room.status !== 'playing' || !room.chess) return;
+
+        const myColor = seat.slot === 0 ? 'w' : 'b';
+        if (action.kind === 'chess_resign') {
+          room.chess.status = 'resigned';
+          room.chess.winner = myColor === 'w' ? 'b' : 'w';
+          finalizeBoardMatch(room, room.chess.winner);
+          return;
+        }
+        if (
+          action.kind === 'chess_move' &&
+          room.chess.turn === myColor &&
+          typeof action.from === 'number' &&
+          typeof action.to === 'number'
+        ) {
+          const promo =
+            action.promotion === 'q' ||
+            action.promotion === 'r' ||
+            action.promotion === 'b' ||
+            action.promotion === 'n'
+              ? action.promotion
+              : undefined;
+          const next = applyChessMove(room.chess, action.from, action.to, promo);
+          if (!next) return;
+          room.chess = next;
+          if (next.status !== 'playing' && next.winner) {
+            finalizeBoardMatch(room, next.winner);
+          } else {
+            broadcastBoardRoom(room);
+            scheduleBoardBotTurnIfNeeded(room);
+          }
+        }
+        return;
+      }
+
+      // Chess Online Room Live Voice Mic State
+      if (data.type === 'board:voice_toggle' && typeof data.roomId === 'string') {
+        const room = boardRooms.get(data.roomId);
+        if (!room) return;
+        const seat = room.seats.find((s) => s.userId === authedUserId && !s.isBot);
+        if (!seat) return;
+        if (Boolean(data.active)) {
+          room.voiceUserIds.add(authedUserId);
+        } else {
+          room.voiceUserIds.delete(authedUserId);
+        }
+        broadcastBoardRoom(room);
+        return;
+      }
+
+      // Chess Online Room WebRTC Audio Signaling Relay
+      if (
+        data.type === 'board:voice_signal' &&
+        typeof data.roomId === 'string' &&
+        typeof data.targetUserId === 'string' &&
+        data.signal &&
+        typeof data.signal === 'object'
+      ) {
+        const room = boardRooms.get(data.roomId);
+        if (!room) return;
+        const senderSeat = room.seats.find((s) => s.userId === authedUserId && !s.isBot);
+        const targetSeat = room.seats.find((s) => s.userId === data.targetUserId && !s.isBot);
+        if (!senderSeat || !targetSeat || data.targetUserId === authedUserId) return;
+        sendToUser(data.targetUserId, {
+          type: 'board:voice_signal',
+          roomId: room.id,
+          fromUserId: authedUserId,
+          signal: data.signal,
+        });
+        return;
       }
     });
 
@@ -2028,6 +5814,27 @@ async function startServer(): Promise<void> {
         set.delete(ws);
         if (set.size === 0) {
           userSockets.delete(authedUserId);
+          for (const [brid, broom] of boardRooms.entries()) {
+            const seatIdx = broom.seats.findIndex((s) => s.userId === authedUserId && !s.isBot);
+            if (seatIdx !== -1) {
+              broom.voiceUserIds.delete(authedUserId);
+              if (broom.status === 'lobby') {
+                broom.seats.splice(seatIdx, 1);
+                const rem = broom.seats.filter((s) => !s.isBot && s.userId);
+                if (rem.length === 0) {
+                  stopBoardTimers(broom);
+                  boardRooms.delete(brid);
+                } else {
+                  if (broom.hostUserId === authedUserId) broom.hostUserId = rem[0].userId!;
+                  broadcastBoardRoom(broom);
+                }
+                broadcastBoardRoomsList();
+              } else {
+                broom.seats[seatIdx].connected = false;
+                broadcastBoardRoom(broom);
+              }
+            }
+          }
         }
       }
       broadcastAll({ type: 'presence:update', onlineUserIds: getOnlineUserIds() });
